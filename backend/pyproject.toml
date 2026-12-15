@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ronda"
-version = "0.6.0"
+version = "0.6.1"
 description = "Agentless updates for Linux servers: update, verify, recover."
 requires-python = ">=3.13"
 dependencies = [
@@ -24,6 +24,9 @@ dev = ["pytest==9.2.0", "httpx==0.29.0"]
 
 [project.scripts]
 ronda = "app.cli:main"
+
+[project.urls]
+Repository = "https://github.com/baardoon/ronda"
 
 [tool.setuptools]
 packages = ["app", "app.integrations"]

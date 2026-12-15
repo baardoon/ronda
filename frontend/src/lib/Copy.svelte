@@ -15,4 +15,4 @@
   {#if navigator.clipboard}<button type="button" class="btn" onclick={copy}>{done ? t('copied') : t('copy')}</button>{/if}
 </div>
 
-<style>div{display:grid;gap:8px;justify-items:start}code{width:100%}</style>
+<style>code{white-space:pre-wrap}div{display:grid;gap:8px;justify-items:start}code{width:100%}</style>

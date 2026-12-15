@@ -56,7 +56,7 @@
       <a href="#/policies" aria-current={at('policies')}>{t('policies')}</a>
       <a href="#/integrations" aria-current={at('integrations')}>{t('integrations')}</a>
       <a href="#/keys" aria-current={at('keys')}>{t('keys')}</a>
-      <a href="#/settings" aria-current={at('settings')}>{t('settings')}</a>
+      <a href="#/settings" aria-current={at('settings')}>{t('settings')}<i>{app.newer ? 1 : ''}</i></a>
       {#if app.runs.length}
         <small>{t('recent')}</small>
         {#each app.runs.slice(0, 5) as run (run.id)}

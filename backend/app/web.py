@@ -18,7 +18,9 @@ from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request,
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from starlette.requests import HTTPConnection
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+from pydantic import AfterValidator, Base64Bytes, BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth, fleet, notify, repositories, vault
 from .channels import CHANNELS, TOKEN
@@ -27,6 +29,7 @@ from .errors import UserError
 from .integrations import PROVIDERS
 from .manager import LIMITS, ROWS, InUse, Manager, output
 from .messages import LANGUAGES, PHRASES
+from .releases import Releases
 from .schedules import Scheduler, next_time
 from .state import ALL_STEPS
 
@@ -42,6 +45,9 @@ HEADERS = {
 
 
 COLUMN = re.compile(r"^c[0-9]{1,5}$")   # of a playbook
+
+
+DOMAIN = re.compile(r"^(?=.*[a-z])[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 
 
 class TooBig(HTTPException):
@@ -211,6 +217,26 @@ class RepositoryBody(RepositoryEdit, GitUrl):
     host_key: Annotated[str, Field(max_length=2000), must(lambda key: not key or fleet.HOST_KEY.match(key))] = ""
 
 
+def plain_path(name):
+    """Inside the folder, and without surprises for Git or for who reads it."""
+    parts = name.split("/")
+    return name.isprintable() and "\\" not in name and all(p not in ("", ".", "..") and p.lower() != ".git" for p in parts)
+
+
+class UploadedFile(Body):
+    path: Annotated[str, Field(min_length=1, max_length=300), must(plain_path)]
+    content: Base64Bytes
+
+
+class Files(Body):
+    files: list[UploadedFile] = Field(min_length=1, max_length=1000)
+
+
+class Upload(Files):
+    name: Text
+    vault: GitSecret | None = None
+
+
 class Approval(Body):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
 
@@ -232,6 +258,18 @@ class Limits(Body):
         ge=LIMITS["max_consecutive_failures"][0], le=LIMITS["max_consecutive_failures"][1])
     step_timeout: int = Field(ge=LIMITS["step_timeout"][0], le=LIMITS["step_timeout"][1])
     snapshot_days: int = Field(7, ge=LIMITS["snapshot_days"][0], le=LIMITS["snapshot_days"][1])
+
+
+class Domain(Body):
+    domain: Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=253),
+                      must(lambda name: not name or DOMAIN.match(name))]
+
+
+class UpdateOptions(Body):
+    check: bool
+    auto: bool
+    time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    timezone: Annotated[str, must(lambda name: name in available_timezones())]
 
 
 # Everything that uses the database is async: plain functions run in other threads,
@@ -264,7 +302,7 @@ async def session_info(request: Request, session: Annotated[str | None, Cookie()
     info = {"project": PROJECT, "setup": app.setup is not None, "user": None}
     if user:
         info.update(user=user["name"], language=user["language"], version=version(PROJECT),
-                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])))
+                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer())
     return info
 
 
@@ -795,6 +833,37 @@ async def add_repository(body: RepositoryBody, user: User, request: Request):
     return {"id": repository_id}
 
 
+@private.post("/repositories/upload", status_code=201)
+async def add_upload(body: Upload, user: User, request: Request):
+    """Like a repository, but its versions come from the computer of the person."""
+    app, name = request.app.state, uuid.uuid4().hex
+    if app.db.one("SELECT 1 FROM repositories WHERE name = ?", body.name):
+        raise Problem(409, "name_taken")
+    folder = app.manager.folder({"folder": name})
+    try:
+        latest = await asyncio.to_thread(repositories.upload, folder, [(f.path, f.content) for f in body.files])
+        repository_id = app.db.insert(
+            "repositories", name=body.name, url="", branch="", login="", vault=app.vault.encrypt(body.vault),
+            folder=name, latest=latest, checked=time.time(), created=time.time())
+    except BaseException:
+        repositories.remove(folder)
+        raise
+    app.db.audit(user["name"], "repository_added", body.name)
+    return {"id": repository_id}
+
+
+@private.put("/repositories/{repository_id}/files")
+async def upload_again(repository_id: int, body: Files, user: User, request: Request):
+    """The whole set again: what is missing is deleted. Nothing new runs until it is approved."""
+    app = request.app.state
+    row, folder = repository_of(app, repository_id)
+    if row["url"]:
+        raise Problem(409, "not_uploaded")
+    latest = await asyncio.to_thread(repositories.upload, folder, [(f.path, f.content) for f in body.files], row["latest"])
+    app.db.update("repositories", repository_id, latest=latest, checked=time.time())
+    app.db.audit(user["name"], "repository_uploaded", row["name"])
+
+
 @private.put("/repositories/{repository_id}")
 async def edit_repository(repository_id: int, body: RepositoryEdit, user: User, request: Request):
     """The address stays: another one is another repository, with nothing approved."""
@@ -812,6 +881,8 @@ async def edit_repository(repository_id: int, body: RepositoryEdit, user: User, 
 async def fetch_repository(repository_id: int, request: Request):
     app = request.app.state
     row, folder = repository_of(app, repository_id)
+    if not row["url"]:
+        raise Problem(409, "uploaded")
     try:
         latest = await read_repository(app, folder, row["url"], row["branch"], row["login"], app.vault.decrypt(row["secret"]),
                                        row["key_id"], row["host_key"])
@@ -1009,12 +1080,109 @@ async def put_settings(body: Limits, user: User, request: Request):
     db.audit(user["name"], "settings_changed")
 
 
+# A name of one's own, through a reverse proxy
+
+def saved_domain(db):
+    row = db.one("SELECT value FROM settings WHERE name = 'domain'")
+    return json.loads(row["value"]) if row else {"domain": "", "proxy": ""}
+
+
+def save_domain(app, domain, proxy):
+    app.db.run("INSERT INTO settings VALUES ('domain', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+               json.dumps({"domain": domain, "proxy": proxy}))
+    app.proxies.trust(proxy)
+
+
+def through(request, domain):
+    """Whether this very request came by that name through a proxy."""
+    return bool(domain) and request.headers.get("host", "").split(":")[0].lower() == domain and \
+        "x-forwarded-for" in request.headers
+
+
+@private.get("/domain")
+async def get_domain(request: Request):
+    """Only about the request of who asks: what others send could be made up."""
+    app, peer = request.app.state, request.scope.get("peer", "")
+    saved = saved_domain(app.db)
+    return {**saved, "peer": peer, "arrived": through(request, saved["domain"]), "trusted": app.proxies.trusts(peer),
+            "https": request.url.scheme == "https"}
+
+
+@private.put("/domain")
+async def put_domain(body: Domain, user: User, request: Request):
+    app = request.app.state
+    save_domain(app, body.domain, saved_domain(app.db)["proxy"] if body.domain else "")
+    app.db.audit(user["name"], "domain_changed", body.domain)
+
+
+@private.post("/domain/trust")
+async def trust_proxy(user: User, request: Request):
+    """The proxy this person is arriving through, so it is not typed nor guessed."""
+    app, peer = request.app.state, request.scope.get("peer", "")
+    domain = saved_domain(app.db)["domain"]
+    if not peer or not through(request, domain):
+        raise Problem(409, "not_through_proxy")
+    save_domain(app, domain, peer)
+    app.db.audit(user["name"], "proxy_trusted", peer)
+
+
+@private.get("/updates")
+async def get_updates(request: Request):
+    return request.app.state.releases.status()
+
+
+@private.put("/updates")
+async def put_updates(body: UpdateOptions, user: User, request: Request):
+    request.app.state.releases.configure(body.check, body.auto, body.time, body.timezone)
+    request.app.state.db.audit(user["name"], "settings_changed")
+
+
+@private.post("/updates/check")
+async def look_for_version(request: Request):
+    await request.app.state.releases.look()
+    return request.app.state.releases.status()
+
+
+@private.post("/updates/start")
+async def start_update(user: User, request: Request):
+    request.app.state.releases.request(user["name"])
+
+
 @private.get("/audit")
 async def get_audit(request: Request):
     return request.app.state.db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
 
 
 MAX_BODY = 1_000_000
+MAX_UPLOAD = 20_000_000     # files of a person who has signed in
+UPLOADS = re.compile(r"^/api/repositories/(upload|\d+/files)$")
+
+
+class Proxies:
+    """Who is believed when it says who is asking, and that it was over HTTPS."""
+
+    def __init__(self, fixed=""):
+        self.fixed = [x.strip() for x in fixed.split(",") if x.strip()]
+        self.trust("")
+
+    def trust(self, address):
+        self.middleware = ProxyHeadersMiddleware(None, trusted_hosts=[*self.fixed, *([address] if address else [])])
+
+    def trusts(self, address):
+        return address in self.middleware.trusted_hosts
+
+
+class Forwarded:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        scope["peer"] = scope["client"][0] if scope.get("client") else ""
+        proxies = scope["app"].state.proxies.middleware
+        proxies.app = self.app
+        await proxies(scope, receive, send)
 
 
 class Guard:
@@ -1029,14 +1197,16 @@ class Guard:
         headers = dict(scope["headers"])
         if scope["method"] not in ("GET", "HEAD") and headers.get(b"x-requested-with") != b"app":
             return await JSONResponse({"code": "forbidden"}, 403)(scope, receive, send)
-        received = 0
+        received, limit = 0, MAX_BODY
+        if UPLOADS.match(scope["path"]) and scope["app"].state.sessions.user(HTTPConnection(scope).cookies.get("session")):
+            limit = MAX_UPLOAD
 
         async def receive_some():
             """Before knowing who it is, nobody can fill the memory."""
             nonlocal received
             message = await receive()
             received += len(message.get("body", b""))
-            if received > MAX_BODY:
+            if received > limit:
                 raise TooBig(413)
             return message
 
@@ -1054,7 +1224,7 @@ def problem(status, code, message="", **more):
     return JSONResponse({"code": code, "message": message, **more}, status)
 
 
-def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
+def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, trusted_proxies=""):
     data_dir = Path(data_dir).resolve()
     db = Database(data_dir / "app.db")
     empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "channels",
@@ -1069,7 +1239,8 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
             log.info("First start. Code to create the user: %s", app.state.setup.value)
         app.state.manager.recover()
         always = [asyncio.create_task(app.state.manager.keep_expiring()),
-                  asyncio.create_task(app.state.scheduler.keep_running())]
+                  asyncio.create_task(app.state.scheduler.keep_running()),
+                  asyncio.create_task(app.state.releases.keep_looking())]
         yield
         for task in always:
             task.cancel()
@@ -1085,7 +1256,11 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     app.state.manager = manager = Manager(db, secrets, data_dir, run_step)
     app.state.notifier = manager.notifier = notify.Notifier(db, secrets, PROJECT, manager.tasks)
     app.state.scheduler = Scheduler(db, manager, manager.notifier)
+    app.state.releases = Releases(db, manager, manager.notifier, PROJECT)
+    app.state.proxies = Proxies(trusted_proxies)
+    app.state.proxies.trust(saved_domain(db)["proxy"])
     app.add_middleware(Guard)
+    app.add_middleware(Forwarded)
     app.include_router(public)
     app.include_router(private)
 
@@ -1126,6 +1301,6 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
 def serve(data_dir, key_file, host, port, trusted_proxies):
     import uvicorn
     os.umask(0o077)
-    uvicorn.run(create_app(data_dir, key_file), host=host, port=port, server_header=False,
-                proxy_headers=bool(trusted_proxies), forwarded_allow_ips=trusted_proxies or None,
+    uvicorn.run(create_app(data_dir, key_file, trusted_proxies=trusted_proxies or ""), host=host, port=port, server_header=False,
+                proxy_headers=False,
                 timeout_graceful_shutdown=3)

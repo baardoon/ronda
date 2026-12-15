@@ -100,6 +100,16 @@ PHRASES = [   # English, Spanish, French. The most specific first.
     ("Guest {0} does not exist, or the token cannot see it.", "La máquina {0} no existe, o el token no puede verla.", "La machine {0} n'existe pas, ou le jeton ne peut pas la voir."),
     ("This guest cannot have snapshots: its storage does not support them, or it uses folders or disks of the host.", "Esta máquina no puede tener snapshots: su almacenamiento no los admite, o usa carpetas o discos del anfitrión.", "Cette machine ne peut pas avoir de snapshots : son stockage ne les prend pas en charge, ou elle utilise des dossiers ou des disques de l'hôte."),
     ("{0} answered {1}", "{0} ha respondido {1}", "{0} a répondu {1}"),
+    ("The new version could not be downloaded. Nothing was changed.", "No se ha podido descargar la versión nueva. No se ha cambiado nada.", "La nouvelle version n'a pas pu être téléchargée. Rien n'a été modifié."),
+    ("The data could not be copied. Nothing was changed.", "No se han podido copiar los datos. No se ha cambiado nada.", "Les données n'ont pas pu être copiées. Rien n'a été modifié."),
+    ("The new version did not start. The previous one is back, with its data.", "La versión nueva no arrancó. Ha vuelto la anterior, con sus datos.", "La nouvelle version n'a pas démarré. La précédente est revenue, avec ses données."),
+    ("The updater did not accept that version.", "El actualizador no ha aceptado esa versión.", "Le programme de mise à jour n'a pas accepté cette version."),
+    ("No version has been published.", "No hay ninguna versión publicada.", "Aucune version n'a été publiée."),
+    ("This is already the last version.", "Ya tienes la última versión.", "C'est déjà la dernière version."),
+    ("The updater is not running on the server.", "El actualizador no está en marcha en el servidor.", "Le programme de mise à jour ne tourne pas sur le serveur."),
+    ("There are hosts in progress. Wait until they finish.", "Hay equipos en curso. Espera a que terminen.", "Des machines sont en cours. Attendez qu'elles terminent."),
+    ("There are no playbooks in those files.", "No hay ningún playbook en esos archivos.", "Il n'y a aucun playbook dans ces fichiers."),
+    ("Two files cannot be saved together: {0}", "Dos archivos no se pueden guardar juntos: {0}", "Deux fichiers ne peuvent pas être enregistrés ensemble : {0}"),
 ]
 PATTERNS = [(re.compile(re.sub(r"\\\{\d\\\}", "(.*?)", re.escape(english)), re.S), others) for english, *others in PHRASES]
 

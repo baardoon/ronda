@@ -11,53 +11,38 @@ Do not add the machine that runs it as an ordinary host: restarting Docker in th
 of an update would cut that same update. If you add it, mark it as such and it will
 only be searched.
 
-## 1. Start it
+## 1. Install it
 
-From a copy of this repository:
-
-```sh
-docker compose up -d --build
-docker compose logs | grep -i code
-```
-
-The second command shows the code that creates your user. Open
-<http://127.0.0.1:8080> and enter it.
-
-## 2. Open it from other machines
-
-By default only the machine where it runs can open it. From your computer, for a try:
+As root, on the server:
 
 ```sh
-ssh -L 8080:127.0.0.1:8080 SERVER
+curl -fsSLO https://raw.githubusercontent.com/baardoon/ronda/main/install.sh
+less install.sh
+sh install.sh --listen 0.0.0.0
 ```
 
-To keep it, put a reverse proxy with HTTPS in front. With Caddy on the same machine:
+| Option | Meaning |
+|---|---|
+| `--listen ADDRESS` | Who can open it. `0.0.0.0` is the whole network. Default: only this machine |
+| `--port PORT` | Default: 8080 |
+| `--dir FOLDER` | Default: `/opt/ronda` |
+| `--no-updater` | Without the service that updates it from the web |
 
-```
-ronda.example.com {
-    reverse_proxy 127.0.0.1:8080
-}
-```
+At the end it shows the address and the code that creates your user. Running it again repairs
+the installation and keeps the settings and the data.
 
-The application has to know which proxy to believe. One on the same machine arrives
-from the gateway of the Docker network:
+By hand, without the script: copy `compose.yaml` to a folder, write `VERSION=` and `LISTEN=` in a
+file called `.env` next to it, and run `docker compose up -d`.
 
-```sh
-docker network inspect ronda_default -f '{{(index .IPAM.Config 0).Gateway}}'
-```
+## 2. Give it a name with HTTPS
 
-Write that address in a file called `compose.override.yaml`, and run `docker compose up
--d` again:
+1. Make the name point to your reverse proxy.
+2. In **Settings, Domain**, write it and choose your proxy: Nginx Proxy Manager, Traefik, Caddy or
+   nginx. It shows what to put there.
+3. Come in by the new name and press **Trust this proxy**. That is all: no files to edit.
 
-```yaml
-services:
-  ronda:
-    environment:
-      TRUSTED_PROXIES: 192.0.2.1
-```
-
-With other proxies, do not buffer the answers (`proxy_buffering off` in nginx), or the
-progress will arrive late. Do not expose it to the Internet: use a VPN.
+Another proxy works too if it keeps the `Host` header and sends `X-Forwarded-For` and
+`X-Forwarded-Proto`. Do not expose it to the Internet: use a VPN.
 
 Then turn on the **second factor** in **Settings**, and keep the recovery codes away from
 the phone.
@@ -85,18 +70,24 @@ An update cannot be undone without one of these:
 
 ## Update it
 
-```sh
-git pull
-docker compose up -d --build
-```
+**Settings** says when there is a new version. With the updater, press **Update**, or turn on
+**Update on its own** and choose the time. Either way:
 
-It waits for the hosts in progress, so it can take a while. The database is converted on
-starting, and a copy of the previous one stays beside it. Make a backup first: an older
-version cannot read a newer database.
+1. It waits until no host is in progress, and downloads the new version.
+2. It copies the data to the `backups` folder of the installation. The last three stay.
+3. It starts the new version. If it does not start, the previous one comes back with its data.
+
+The updater is a service outside the container, `ronda-updater`. The application never has
+access to Docker: it can only ask for a version number, and the updater only accepts a later one
+from the image in `compose.yaml`. It changes nothing else in the server. Its log:
+`journalctl -u ronda-updater`.
+
+Without the updater, change `VERSION` in `.env` and run `docker compose up -d`. Make a backup
+first: an older version cannot read a newer database.
 
 ## Back it up and restore it
 
-Stop it, so that the copy is whole:
+In the folder of the installation. Stop it, so that the copy is whole:
 
 ```sh
 docker compose stop
@@ -104,7 +95,7 @@ docker compose cp -a ronda:/data ./backup
 docker compose start
 ```
 
-The copy includes the master key, which opens the saved SSH keys: keep it as you would
+The copy, like the ones in `backups`, includes the master key, which opens the saved SSH keys: keep it as you would
 keep those. To restore it, in a new installation without data:
 
 ```sh

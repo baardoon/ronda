@@ -22,7 +22,9 @@ jobs:
       - run: pytest tests/unit
       - name: The image builds and starts
         run: |
-          docker compose up -d --build --wait --wait-timeout 60
+          docker build -t ghcr.io/baardoon/ronda:test .
+          export VERSION=test
+          docker compose up -d --wait --wait-timeout 60
           curl --fail --silent http://127.0.0.1:8080/api/session
           docker compose down --volumes
   lab:

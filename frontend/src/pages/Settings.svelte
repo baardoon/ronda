@@ -2,6 +2,8 @@
   import { api, app, getClock, setClock, setTheme, t, theme, when, who, languages } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
   import SecondFactor from '../lib/SecondFactor.svelte';
+  import Domain from '../lib/Domain.svelte';
+  import Updates from '../lib/Updates.svelte';
   import Notifications from '../lib/Notifications.svelte';
   let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
   let current = $state(''), password = $state('');
@@ -31,6 +33,8 @@
         <div class="buttons"><button class="btn">{t('save')}</button>{@render message('runs')}</div>
       </form></section>
     {/if}
+    <section class="form"><Updates /></section>
+    <section class="form"><Domain /></section>
     <section><Notifications /></section>
     <section>
       <h2>{t('appearance')}</h2>

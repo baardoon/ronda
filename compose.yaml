@@ -1,10 +1,14 @@
+# Settings go in a file called .env, next to this one:
+#   VERSION   which version to run
+#   LISTEN    address to listen on. Default: only this machine can open it
+#   PORT      default: 8080
 services:
   ronda:
-    build: .
+    image: ${IMAGE:-ghcr.io/baardoon/ronda}:${VERSION:-latest}
     restart: unless-stopped
-    # Only this machine can open it. To reach it from others, put a reverse
-    # proxy with HTTPS in front and set TRUSTED_PROXIES to its address.
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["${LISTEN:-127.0.0.1}:${PORT:-8080}:8080"]
+    environment:
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     volumes: ["data:/data"]
     # Without it, a stop during the first second of a start is not heard.
     init: true

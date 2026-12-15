@@ -44,7 +44,7 @@ class Manager:
         self.working = set()    # hosts with an operation outside a run
 
     def settings(self):
-        saved = {r["name"]: json.loads(r["value"]) for r in self.db.all("SELECT * FROM settings")}
+        saved = {r["name"]: json.loads(r["value"]) for r in self.db.all("SELECT * FROM settings") if r["name"] in DEFAULTS}
         return {**DEFAULTS, **saved}
 
     def busy_hosts(self):

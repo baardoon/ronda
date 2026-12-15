@@ -19,6 +19,7 @@ TEXTS = {
         "unfinished": "it did not finish", "by": "Started by: {0}", "test": "Test message: it works.", "not_started": "{0} did not start",
         "missed": "The application was off at that time.", "busy": "All its hosts were in another run.",
         "no_hosts": "It has no hosts.", "error": "Internal error: see the log of the application.",
+        "new_version": "version {0} is available", "updated": "updated to version {0}", "update_failed": "could not be updated to version {0}",
     },
     "es": {
         "search": "Buscar actualizaciones", "update": "Actualizar", "rollback": "Volver al snapshot",
@@ -27,6 +28,7 @@ TEXTS = {
         "unfinished": "no ha terminado", "by": "Iniciado por: {0}", "test": "Mensaje de prueba: funciona.", "not_started": "{0} no se ha iniciado",
         "missed": "La aplicación estaba apagada a esa hora.", "busy": "Todos sus equipos estaban en otra ejecución.",
         "no_hosts": "No tiene equipos.", "error": "Error interno: mira el registro de la aplicación.",
+        "new_version": "está disponible la versión {0}", "updated": "actualizada a la versión {0}", "update_failed": "no se ha podido actualizar a la versión {0}",
     },
     "fr": {
         "search": "Rechercher des mises à jour", "update": "Mettre à jour", "rollback": "Revenir au snapshot",
@@ -35,6 +37,7 @@ TEXTS = {
         "unfinished": "n'est pas allé au bout", "by": "Lancé par : {0}", "test": "Message de test : cela fonctionne.", "not_started": "{0} n'a pas démarré",
         "missed": "L'application était arrêtée à cette heure-là.", "busy": "Toutes ses machines étaient dans une autre exécution.",
         "no_hosts": "Aucune machine.", "error": "Erreur interne : voir le journal de l'application.",
+        "new_version": "la version {0} est disponible", "updated": "mise à jour vers la version {0}", "update_failed": "la mise à jour vers la version {0} a échoué",
     },
 }
 
@@ -92,6 +95,14 @@ class Notifier:
             text = TEXTS[language]
             return "problems", self.payload("schedule_not_started", text["not_started"].format(name),
                                             [text.get(reason) or translate(reason, language)], True, schedule=name)
+        self._queue(build)
+
+    def version(self, what, number, reason=""):
+        """About this application itself: there is a new version, or it has changed."""
+        def build(language):
+            text = TEXTS[language]
+            return "problems" if reason else "changes", self.payload(
+                what, text[what].format(number), [translate(reason, language)] if reason else [], bool(reason), version=number)
         self._queue(build)
 
     def language(self):

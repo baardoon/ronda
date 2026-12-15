@@ -7,6 +7,12 @@ from app.config import load_settings
 from app.engine import Engine
 
 
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    """No test asks the real server for new versions."""
+    monkeypatch.setattr("app.releases.latest", lambda url: "0.0.1")
+
+
 @pytest.fixture
 def start(tmp_path):
     """Run an engine to the end and return it."""

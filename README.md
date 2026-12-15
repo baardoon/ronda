@@ -17,7 +17,8 @@ does not affect the others.
 - Debian, Ubuntu, Fedora, Rocky Linux and Alpine, as root or with sudo.
 - Critical hosts last and one at a time. It stops after several failures in a row.
 - Schedules, and notices by email, Telegram, ntfy or webhook.
-- Your own playbooks, from a Git repository.
+- Your own playbooks, from Git or from your computer.
+- Updates itself from the web, and goes back if the new version does not start.
 - One container and one volume. No account, no telemetry.
 
 > **Status: beta.** Every distribution above is tested with real updates in containers.
@@ -28,36 +29,32 @@ In English, Spanish and French.
 
 ## Install
 
-Needs Docker with Compose.
+Needs a Linux server with Docker and Compose. As root:
 
-1. Start it, from a copy of this repository:
+```sh
+curl -fsSLO https://raw.githubusercontent.com/baardoon/ronda/main/install.sh
+sh install.sh --listen 0.0.0.0
+```
 
-   ```sh
-   docker compose up -d --build
-   ```
+Without `--listen`, only that machine can open it. It installs in `/opt/ronda`, with a small
+service outside the container that [updates it from the web](docs/install.md#update-it). At
+the end it shows the address and the code that creates your user: enter it and add a host. The page gives
+you the command that authorises its SSH key on the server.
 
-2. Get the code to create your user. It is only shown here:
-
-   ```sh
-   docker compose logs | grep -i code
-   ```
-
-3. Open <http://127.0.0.1:8080>, enter the code and add a host. The page gives
-   you the command that authorises its SSH key on the server.
-
-Only the machine where it runs can open it. From your computer, use a tunnel
-(`ssh -L 8080:127.0.0.1:8080 SERVER`), or put a reverse proxy with HTTPS in front and
-set `TRUSTED_PROXIES` to the address of the proxy. Do not expose it to the
-Internet: see [SECURITY.md](SECURITY.md).
+To give it a name with HTTPS, write it in **Settings, Domain**: it gives you what to put in
+your reverse proxy. Do not expose it to the Internet: see [SECURITY.md](SECURITY.md).
 
 The [installation guide](docs/install.md) goes on from here: HTTPS, the first host,
 updating, backups and common problems.
 
+In the file `.env` of that folder:
+
 | Variable | Meaning |
 |---|---|
-| `TRUSTED_PROXIES` | Addresses of the reverse proxy, separated by commas |
-| `KEY_FILE` | Master key that encrypts the SSH keys. Default: `/data/master.key` |
-| `PORT` | Port inside the container. Default: 8080 |
+| `VERSION` | The version that runs |
+| `LISTEN` | Address it listens on. Default: 127.0.0.1 |
+| `TRUSTED_PROXIES` | Addresses of the reverse proxy, separated by commas. Not needed if it is accepted in Settings |
+| `PORT` | Default: 8080 |
 
 ![The list of hosts, with the packages waiting in one of them](docs/screenshots/hosts-light.png)
 
@@ -70,7 +67,7 @@ before each update, and you can return to it from the web. It is optional: see
 Without any platform, give the host a **backup command**, such as `restic backup /etc
 /srv`. It runs when there is something to update and, if it fails, nothing is touched.
 
-**Playbooks** runs your own, from a Git repository and as they are. The tags of the
+**Playbooks** runs your own, as they are, from a Git repository or uploaded from your computer. The tags of the
 hosts are the groups, and the columns are the plays and roles. Nothing new runs until
 you have seen the changes and approved that exact version. Add only repositories you
 trust: a playbook can also run code inside the application. What its

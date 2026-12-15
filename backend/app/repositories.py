@@ -92,6 +92,35 @@ def fetch(folder, url, branch="", login="", secret="", key="", host_key=""):
     return git(folder, "rev-parse", "refs/app/latest^{commit}").strip()
 
 
+def upload(folder, files, previous=""):
+    """Files from a person's computer, as one more version. Returns its commit."""
+    if not Path(folder).exists():
+        Path(folder).mkdir(parents=True, mode=0o700)
+        git(folder, "init", "--bare", "-q")
+    with tempfile.TemporaryDirectory(prefix="upload-") as private:
+        work = Path(private, "files")
+        work.mkdir()
+        for name, content in files:
+            path = work / name
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            except OSError:
+                raise UserError(f"Two files cannot be saved together: {name}") from None
+        env = {"GIT_INDEX_FILE": f"{private}/index", "GIT_AUTHOR_NAME": "upload", "GIT_AUTHOR_EMAIL": "upload",
+               "GIT_COMMITTER_NAME": "upload", "GIT_COMMITTER_EMAIL": "upload"}
+        # Forced: what its own .gitignore leaves out was also chosen by the person.
+        git(folder, "--work-tree", str(work), "add", "-A", "-f", "--", str(work), env=env)
+        tree = git(folder, "write-tree", env=env).strip()
+        if previous and tree == git(folder, "rev-parse", f"{previous}^{{tree}}").strip():
+            return previous
+        commit = git(folder, "commit-tree", tree, *(["-p", previous] if previous else []), "-m", "Upload", env=env).strip()
+    if not playbooks(folder, commit):
+        raise UserError("There are no playbooks in those files.")
+    git(folder, "update-ref", "refs/app/latest", commit)
+    return commit
+
+
 def approve(folder, commit):
     """Keep the version even if it disappears from the branch."""
     git(folder, "update-ref", "refs/app/approved", commit)

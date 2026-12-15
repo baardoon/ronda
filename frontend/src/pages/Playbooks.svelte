@@ -5,7 +5,7 @@
   let keys = $state([]);
   const ssh = $derived(form && /^(ssh:\/\/|[^/\s:]+@[^/\s:]+:)/.test(form.url.trim()));
   let saved = $state(null), form = $state(null), error = $state(''), busy = $state(false), deleting = $state(null);
-  let review = $state(null), running = $state(null);
+  let review = $state(null), upload = $state(null), running = $state(null);
   const hosts = $derived((app.hosts ?? []).filter((h) => !h.is_self));
   const short = (commit) => commit.slice(0, 7);
   async function act(action) {
@@ -15,6 +15,29 @@
   }
   const load = async () => { saved = await api('GET', '/repositories'); };
   act(async () => { await load(); keys = await api('GET', '/keys'); });
+  // Files of the computer, each with its path. A chosen folder is not part of the paths.
+  const base64 = (file) => new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(reader.result.slice(reader.result.indexOf(',') + 1)); reader.onerror = () => fail({ text: t('e_unreadable', file.name) });
+    reader.readAsDataURL(file);
+  });
+  async function read(list) {
+    const files = [...list].map((file) => ({ file, path: file.webkitRelativePath ? file.webkitRelativePath.split('/').slice(1).join('/') : file.name }))
+      .filter((f) => !f.path.split('/').some((p) => p === '.git' || p === '__pycache__' || p === '.DS_Store'));
+    if (files.length > 1000 || files.reduce((sum, f) => sum + f.file.size, 0) > 14e6) throw { text: t('e_too_big') };
+    return Promise.all(files.map(async (f) => ({ path: f.path, content: await base64(f.file) })));
+  }
+  const local = (r) => { form = null; error = ''; upload = { id: r?.id ?? 0, name: r?.name ?? '', vault: '', files: [] }; };
+  const chosen = (e, other) => { upload.files = [...e.target.files]; document.getElementById(other).value = ''; if (!upload.name && upload.files[0]) upload.name = (upload.files[0].webkitRelativePath.split('/')[0] || upload.files[0].name.replace(/\.ya?ml$/, '')).slice(0, 64); };
+  const send = (e) => { e.preventDefault(); act(async () => {
+    const files = await read(upload.files);
+    let { id } = upload;
+    if (id) await api('PUT', `/repositories/${id}/files`, { files });
+    else ({ id } = await api('POST', '/repositories/upload', { name: upload.name, vault: upload.vault || null, files }));
+    upload = null; await load();
+    const now = saved.find((r) => r.id === id);
+    if (now.latest !== now.approved) await open(now);
+  }); };
   const edit = (r) => { form = r ? { ...empty, ...$state.snapshot(r), secret: '', vault: '' } : { ...empty, key_id: keys[0]?.id ?? null }; };
   const identify = () => act(async () => { const found = await api('POST', '/repositories/scan', { url: form.url }); form.host_key = found.host_key; form.fingerprint = found.fingerprint; });
   const withSnapshots = $derived(running?.hosts.some((id) => hosts.find((h) => h.id === id)?.integration_id));
@@ -41,21 +64,33 @@
   const colour = (line) => (/^\+(?!\+\+)/.test(line) ? 'added' : /^-(?!--)/.test(line) ? 'removed' : /^diff /.test(line) ? 'file' : '');
 </script>
 
-<div class="bar"><p><span>{t('playbooks')}</span></p><button class="btn" onclick={() => (form ? (form = null) : edit())}>{form ? t('cancel') : t('add_repository')}</button></div>
+<div class="bar"><p><span>{t('playbooks')}</span></p>{#if form || upload}<button class="btn" onclick={() => (form = upload = null)}>{t('cancel')}</button>{:else}<button class="btn" onclick={() => local()}>{t('upload_files')}</button><button class="btn" onclick={() => edit()}>{t('add_repository')}</button>{/if}</div>
 <div class="grid">
+  {#if upload}
+    <form class="form pad" onsubmit={send}>
+      <p>{t(upload.id ? 'upload_again_text' : 'upload_text', upload.name)}</p>
+      <label><span>{t('a_playbook_file')}</span><input id="up-files" type="file" multiple accept=".yml,.yaml" onchange={(e) => chosen(e, 'up-folder')}></label>
+      <label><span>{t('or_a_folder')}</span><input id="up-folder" type="file" webkitdirectory onchange={(e) => chosen(e, 'up-files')}><span class="hint">{t('folder_hint')}</span></label>
+      {#if !upload.id}
+        <label><span>{t('name')}</span><input bind:value={upload.name} required maxlength="64" autocomplete="off"></label>
+        <label><span>{t('vault_password')}</span><input bind:value={upload.vault} type="password" autocomplete="new-password"><span class="hint">{t('vault_hint')}</span></label>
+      {/if}
+      <div class="buttons"><button class="btn main" disabled={busy || !upload.files.length}>{busy ? t('loading') : t('upload')}</button></div>
+    </form>
+  {/if}
   {#if form}
     <form class="form pad" onsubmit={add}>
       <p>{t('trust_repository')}</p>
       <label><span>{t('name')}</span><input bind:value={form.name} required maxlength="64" autocomplete="off"></label>
-      <label><span>{t('repository_url')}</span><input bind:value={form.url} required disabled={!!form.id} maxlength="500" oninput={() => (form.host_key = form.fingerprint = '')} autocomplete="off" spellcheck="false" placeholder="https://git.example.com/team/playbooks.git"></label>
-      <label><span>{t('branch')}</span><input bind:value={form.branch} disabled={!!form.id} maxlength="200" autocomplete="off" spellcheck="false"><span class="hint">{t('branch_hint')}</span></label>
+      {#if !form.id || form.url}<label><span>{t('repository_url')}</span><input bind:value={form.url} required disabled={!!form.id} maxlength="500" oninput={() => (form.host_key = form.fingerprint = '')} autocomplete="off" spellcheck="false" placeholder="https://git.example.com/team/playbooks.git"></label>
+      <label><span>{t('branch')}</span><input bind:value={form.branch} disabled={!!form.id} maxlength="200" autocomplete="off" spellcheck="false"><span class="hint">{t('branch_hint')}</span></label>{/if}
       {#if ssh}
         <label><span>{t('git_key')}</span><select bind:value={form.key_id} required>{#each keys as k (k.id)}<option value={k.id}>{k.name}</option>{/each}</select><span class="hint">{t('git_key_hint')}</span></label>
         {#if !form.id}
           {#if form.fingerprint}<code class="code">{form.fingerprint}</code><p class="hint">{t('git_identity_hint')}</p>{/if}
           <div class="buttons"><button type="button" class="btn" disabled={busy} onclick={identify}>{t(form.fingerprint ? 'read_again' : 'read_identity')}</button></div>
         {/if}
-      {:else}
+      {:else if !form.id || form.url}
       <label><span>{t('git_login')}</span><input bind:value={form.login} maxlength="100" autocomplete="off" spellcheck="false"></label>
       <label><span>{t('git_token')}</span><input bind:value={form.secret} type="password" autocomplete="new-password"><span class="hint">{t(form.has_secret ? 'saved_blank' : 'git_token_hint')}</span></label>
       {/if}
@@ -64,15 +99,15 @@
     </form>
   {/if}
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
-  {#if saved && !saved.length && !form}<p class="none">{t('no_repositories')}</p>{/if}
+  {#if saved && !saved.length && !form && !upload}<p class="none">{t('no_repositories')}</p>{/if}
   {#each saved ?? [] as r (r.id)}
     <div class="group repo">
-      <div><b>{r.name}</b><span title={r.url}>{r.url}{r.branch && `, ${r.branch}`}</span></div>
+      <div><b>{r.name}</b><span title={r.url}>{r.url || t('uploaded')}{r.branch && `, ${r.branch}`}</span></div>
       {#if r.latest !== r.approved && review?.id !== r.id}<button class="btn main" disabled={busy} onclick={() => act(() => open(r))}>{t('review_changes')}</button>{/if}
       <button class="btn" onclick={() => edit(r)}>{t('edit')}</button>
-      <button class="btn" disabled={busy} onclick={() => check(r)}>{t('look_for_changes')}</button>
+      <button class="btn" disabled={busy} onclick={() => (r.url ? check(r) : local(r))}>{t(r.url ? 'look_for_changes' : 'upload_version')}</button>
       <button class="btn red" onclick={() => (deleting = r)}>{t('delete')}</button>
-      <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {r.needs.length ? t('comes_with', r.needs.join(', ')) : ''} {t('looked', when(r.checked))}</p>
+      <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {r.needs.length ? t('comes_with', r.needs.join(', ')) : ''} {t(r.url ? 'looked' : 'uploaded_on', when(r.checked))}</p>
     </div>
     {#if review?.id === r.id}
       <section class="pad review">
