@@ -1,0 +1,5 @@
+# Only for Windows hosts. The image of the application already has it.
+#   ansible-galaxy collection install -r playbooks/requirements.yml
+collections:
+  - name: ansible.windows
+    version: 3.9.2

@@ -1,0 +1,10 @@
+# If it fails, the host is not updated.
+- name: Run the backup command of the host
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      {{ update_backup }}
+      if ($LASTEXITCODE) { throw "The backup command ended with code $LASTEXITCODE" }
+  when:
+    - update_backup | length > 0
+    - update_pending is not defined or (update_pending.packages + update_pending.removals) | length > 0

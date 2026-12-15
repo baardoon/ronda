@@ -6,4 +6,4 @@
     - name: Check before
       ansible.builtin.include_role:
         name: update
-        tasks_from: check_before
+        tasks_from: "{{ 'windows_' if ansible_shell_type | default('') == 'powershell' else '' }}check_before"

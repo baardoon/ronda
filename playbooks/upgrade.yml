@@ -6,4 +6,4 @@
     - name: Upgrade
       ansible.builtin.include_role:
         name: update
-        tasks_from: upgrade
+        tasks_from: "{{ 'windows_' if ansible_shell_type | default('') == 'powershell' else '' }}upgrade"

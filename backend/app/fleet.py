@@ -16,6 +16,7 @@ from .inventory import SAFE_NAME, Host
 
 DNS_NAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*\.?$")
 USER = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*\$?$")
+WINDOWS_USER = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9.-]*\\)?[^\W_][\w.-]*(?: [\w.-]+)*\$?(?:@[A-Za-z0-9.-]+)?$")
 CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 GROUP = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 UNIT = re.compile(r"^[A-Za-z0-9:_.\\@][A-Za-z0-9:_.\\@-]*$")
@@ -93,6 +94,11 @@ def tag_groups(rows):
 class Workspace:
     """Temporary inventory of a run: the only place where secrets are in clear."""
 
+    # An update can reset the network, so connections are not kept. The user is already an
+    # administrator: there is nobody to become.
+    WINDOWS = {"ansible_connection": "ssh", "ansible_shell_type": "powershell", "ansible_become": False,
+               "ansible_ssh_args": "-C -o ControlMaster=no -o ControlPath=none"}
+
     def __init__(self, rows, vault, groups=False):
         self.dir = Path(tempfile.mkdtemp(prefix="run-"))
         try:
@@ -111,7 +117,7 @@ class Workspace:
                         f"-F none -o IdentitiesOnly=yes -o HostKeyAlias={alias} -o GlobalKnownHostsFile=/dev/null"
                         f" -o UserKnownHostsFile={self.dir}/known_hosts -o PasswordAuthentication=no"
                         " -o ServerAliveInterval=15 -o ServerAliveCountMax=8",
-                    "ansible_python_interpreter": "auto_silent",
+                    **(self.WINDOWS if row["system"] == "windows" else {"ansible_python_interpreter": "auto_silent"}),
                     "update_checks": json.loads(row["checks"]),
                     "update_security_only": bool(row["security_only"]),
                     "update_exclude": json.loads(row["exclude"]),

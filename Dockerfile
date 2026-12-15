@@ -15,6 +15,9 @@ WORKDIR /app
 COPY backend backend
 RUN pip install --no-cache-dir -c backend/constraints.txt -e backend
 COPY playbooks playbooks
+RUN LC_ALL=C.UTF-8 HOME=/tmp/galaxy ansible-galaxy collection install -r playbooks/requirements.yml \
+      -p "$(python -c 'import site; print(site.getsitepackages()[0])')" \
+ && rm -rf /tmp/galaxy
 COPY LICENSE .
 COPY --from=frontend /src/dist frontend/dist
 USER app

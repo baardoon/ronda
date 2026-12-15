@@ -1,0 +1,8 @@
+# It runs as a scheduled task of Windows, so losing the connection does not cut it.
+- name: Install with Windows Update
+  ansible.windows.win_updates:
+    state: installed
+    category_names: "{{ update_windows_security if update_security_only else update_windows_categories }}"
+    skip_optional: true
+    reject_list: "{{ update_exclude | update_patterns }}"
+    reboot: false          # that belongs to the next step, and to the policy

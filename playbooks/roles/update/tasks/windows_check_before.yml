@@ -1,0 +1,16 @@
+- name: Check that the system is supported, that there is space and that it can be updated
+  windows_state:
+    min_build: 20348       # Windows Server 2022
+    min_free_mb: "{{ update_windows_min_free_mb }}"
+
+- name: Check that the host is healthy
+  health_check:
+    checks: "{{ update_checks }}"
+    retries: 2
+    delay: "{{ update_check_delay }}"
+    timeout: "{{ update_check_timeout }}"
+
+- name: Report that there was nothing failing
+  ansible.builtin.set_stats:
+    data:
+      failed_units: []

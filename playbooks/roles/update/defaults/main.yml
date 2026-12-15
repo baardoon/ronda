@@ -50,3 +50,9 @@ update_restart_exclude:
   - gdm*
   - lightdm
   - sddm
+
+# Windows: what is installed. Optional updates and new versions of Windows, never.
+update_windows_categories: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates, DefinitionUpdates, ServicePacks]
+update_windows_security: [SecurityUpdates, CriticalUpdates]
+update_windows_min_free_mb: 8000
+update_windows_reboot_timeout: 3600

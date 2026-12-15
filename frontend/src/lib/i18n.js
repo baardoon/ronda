@@ -322,4 +322,10 @@ export const texts = {
   a_app_update_failed: ['Application not updated', 'Aplicación no actualizada'],
   a_domain_changed: ['Domain changed', 'Dominio cambiado'],
   a_proxy_trusted: ['Proxy trusted', 'Proxy autorizado'],
+
+  system: ['System', 'Sistema'],
+  user_hint_windows: ['An administrator: Administrator, DOMAIN\\user or user@domain', 'Un administrador: Administrador, DOMINIO\\usuario o usuario@dominio'],
+  authorize_windows: ['Run this on the server, in PowerShell as administrator. It turns on SSH and authorises the key for its administrators:', 'Ejecuta esto en el servidor, en PowerShell como administrador. Activa SSH y autoriza la clave para sus administradores:'],
+  check_service_windows: ['Windows service', 'Servicio de Windows'],
+  backup_hint_windows: ['It runs on the server, in PowerShell, before updating. If it fails, nothing is updated. Do not write passwords in it.', 'Se ejecuta en el servidor, en PowerShell, antes de actualizar. Si falla, no se actualiza nada. No escribas contraseñas en él.'],
 };

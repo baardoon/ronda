@@ -6,4 +6,4 @@
     - name: Back up
       ansible.builtin.include_role:
         name: update
-        tasks_from: backup
+        tasks_from: "{{ 'windows_' if ansible_shell_type | default('') == 'powershell' else '' }}backup"

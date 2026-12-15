@@ -229,4 +229,10 @@ export const fr = {
   a_app_update_failed: 'Application non mise à jour',
   a_domain_changed: 'Domaine modifié',
   a_proxy_trusted: 'Proxy autorisé',
+
+  system: 'Système',
+  user_hint_windows: 'Un administrateur : Administrateur, DOMAINE\\utilisateur ou utilisateur@domaine',
+  authorize_windows: 'Exécutez ceci sur le serveur, dans PowerShell en tant qu\'administrateur. Cela active SSH et autorise la clé pour ses administrateurs :',
+  check_service_windows: 'Service Windows',
+  backup_hint_windows: 'Il s\'exécute sur le serveur, dans PowerShell, avant la mise à jour. S\'il échoue, rien n\'est mis à jour. N\'y écrivez pas de mots de passe.',
 };

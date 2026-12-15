@@ -93,6 +93,7 @@ MIGRATIONS = [
     ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE users ADD COLUMN recovery TEXT NOT NULL DEFAULT '[]';
     """,
+    "ALTER TABLE hosts ADD COLUMN system TEXT NOT NULL DEFAULT 'linux';",
 ]
 
 

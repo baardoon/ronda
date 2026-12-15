@@ -6,4 +6,4 @@
     - name: Restart services
       ansible.builtin.include_role:
         name: update
-        tasks_from: restart
+        tasks_from: "{{ 'windows_' if ansible_shell_type | default('') == 'powershell' else '' }}restart"

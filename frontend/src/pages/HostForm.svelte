@@ -4,12 +4,28 @@
   let { id = null } = $props();
   let keys = $state([]), error = $state(''), busy = $state(''), found = $state(null), failed = $state('');
   let savedId = $state(id), hadPassword = $state(false), savedKey = $state('');
-  let host = $state({ name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
+  let host = $state({ system: 'linux', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
   let policies = $state([]), integrations = $state([]), guests = $state([]);
   let tags = $state(''), sudo = $state(''), removeSudo = $state(false), accepted = $state(false);
 
   const key = $derived(keys.find((k) => k.id === host.key_id));
-  const command = $derived(key && `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${key.public}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`);
+  const windows = $derived(host.system === 'windows');
+  const command = $derived(key && (windows ? forWindows(key.public) : `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${key.public}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`));
+  // Groups by their number: their names change with the language of Windows.
+  const forWindows = (text) => `Get-WindowsCapability -Online -Name OpenSSH.Server* | Where-Object State -ne Installed | Add-WindowsCapability -Online
+if (!(Test-Path HKLM:\\SOFTWARE\\OpenSSH)) { New-Item HKLM:\\SOFTWARE\\OpenSSH | Out-Null }
+New-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell -Force -Value "$env:windir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" | Out-Null
+Set-Service sshd -StartupType Automatic; Start-Service sshd
+Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -Enabled True -Profile Any
+$f = "$env:ProgramData\\ssh\\administrators_authorized_keys"
+Add-Content $f -Encoding ascii -Value '${text}'
+icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
+  function systemChanged() {
+    if (windows && host.user === 'root') host.user = 'Administrator';
+    if (!windows && host.user === 'Administrator') host.user = 'root';
+    if (windows) host.checks = host.checks.filter((c) => c.type !== 'container');
+  }
+  const keyFile = (text) => ({ 'ssh-ed25519': 'ed25519', 'ssh-rsa': 'rsa' }[text.split(' ')[0]] ?? 'ecdsa');
   const changed = $derived(found && savedKey && found.host_key !== savedKey);
   const kinds = { service: 'name', tcp: 'port', http: 'url', container: 'name' };
 
@@ -63,7 +79,7 @@
       const body = { ...$state.snapshot(host), port: +host.port, host_key: found.host_key,
         tags: tags.split(',').map((x) => x.trim()).filter(Boolean),
         checks: host.checks.map((c) => ({ ...c, ...(c.type === 'tcp' ? { port: +c.port } : {}) })),
-        sudo_password: sudo || (removeSudo || !hadPassword ? '' : null) };
+        sudo_password: windows ? '' : sudo || (removeSudo || !hadPassword ? '' : null) };
       if (savedId) await api('PUT', `/hosts/${savedId}`, body);
       else savedId = (await api('POST', '/hosts', body)).id;
       hadPassword = body.sudo_password === null || !!sudo; sudo = ''; savedKey = found.host_key;
@@ -81,6 +97,7 @@
     <section>
       <h2>{t('form_server')}</h2>
       <label><span>{t('name')}</span><input bind:value={host.name} required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]*" title={t('name_hint')} autocomplete="off" spellcheck="false"></label>
+      <label><span>{t('system')}</span><select bind:value={host.system} onchange={systemChanged}><option value="linux">Linux</option><option value="windows">Windows Server</option></select></label>
       <div class="two">
         <label><span>{t('address')}</span><input bind:value={host.address} oninput={moved} required autocomplete="off" spellcheck="false"></label>
         <label><span>{t('port')}</span><input bind:value={host.port} oninput={moved} type="number" min="1" max="65535" required></label>
@@ -88,15 +105,15 @@
     </section>
     <section>
       <h2>{t('form_access')}</h2>
-      <label><span>{t('user')}</span><input bind:value={host.user} required autocomplete="off" spellcheck="false"><span class="hint">{t('user_hint')}</span></label>
+      <label><span>{t('user')}</span><input bind:value={host.user} required autocomplete="off" spellcheck="false"><span class="hint">{t(windows ? 'user_hint_windows' : 'user_hint')}</span></label>
       <div class="field"><span>{t('key')}</span>
         <div class="buttons">
           {#if keys.length}<select bind:value={host.key_id} aria-label={t('key')}>{#each keys as k (k.id)}<option value={k.id}>{k.name}</option>{/each}</select>{/if}
           <button type="button" class="btn" disabled={busy} onclick={createKey}>{t('new_key')}</button>
         </div>
       </div>
-      {#if command}<p class="mid">{t('authorize', host.user || 'root')}</p><Copy text={command} />{/if}
-      {#if host.user !== 'root'}
+      {#if command}<p class="mid">{windows ? t('authorize_windows') : t('authorize', host.user || 'root')}</p><Copy text={command} />{/if}
+      {#if host.user !== 'root' && !windows}
         <label><span>{t('sudo_password')}</span><input bind:value={sudo} type="password" disabled={removeSudo} autocomplete="new-password" placeholder={hadPassword ? t('sudo_saved') : ''}><span class="hint">{t('sudo_hint')}</span></label>
         {#if hadPassword}<label class="check"><input type="checkbox" bind:checked={removeSudo}>{t('sudo_remove')}</label>{/if}
       {/if}
@@ -106,7 +123,7 @@
       {#if found}
         <code class="code">{found.fingerprint}</code>
         <p class="hint">{t('identity_hint')}</p>
-        <Copy text={`ssh-keygen -lf /etc/ssh/ssh_host_${{ 'ssh-ed25519': 'ed25519', 'ssh-rsa': 'rsa' }[found.host_key.split(' ')[0]] ?? 'ecdsa'}_key.pub`} />
+        <Copy text={windows ? `ssh-keygen -lf $env:ProgramData\\ssh\\ssh_host_${keyFile(found.host_key)}_key.pub` : `ssh-keygen -lf /etc/ssh/ssh_host_${keyFile(found.host_key)}_key.pub`} />
         {#if changed}<p class="error">{t('identity_changed')}</p>{/if}
         <label class="check"><input type="checkbox" bind:checked={accepted} required>{t('identity_ok')}</label>
       {/if}
@@ -118,10 +135,10 @@
       {#each host.checks as check, i}
         <div class="checkrow">
           <select value={check.type} aria-label={t('form_health')} onchange={(e) => (host.checks[i] = { type: e.target.value, [kinds[e.target.value]]: '' })}>
-            {#each Object.keys(kinds) as kind}<option value={kind}>{t('check_' + kind)}</option>{/each}
+            {#each Object.keys(kinds).filter((k) => !windows || k !== 'container') as kind}<option value={kind}>{t(windows && kind === 'service' ? 'check_service_windows' : 'check_' + kind)}</option>{/each}
           </select>
           <input bind:value={check[kinds[check.type]]} required aria-label={t('check_' + check.type)} spellcheck="false" autocomplete="off"
-            type={check.type === 'tcp' ? 'number' : check.type === 'http' ? 'url' : 'text'} placeholder={{ service: 'nginx', tcp: '5432', http: 'http://127.0.0.1/', container: 'web' }[check.type]}>
+            type={check.type === 'tcp' ? 'number' : check.type === 'http' ? 'url' : 'text'} placeholder={{ service: windows ? 'W3SVC' : 'nginx', tcp: '5432', http: 'http://127.0.0.1/', container: 'web' }[check.type]}>
           <button type="button" class="btn" onclick={() => host.checks.splice(i, 1)}>{t('remove')}</button>
           {#if check.type === 'http'}<input class="contains" value={check.contains ?? ''} oninput={(e) => { if (e.target.value) check.contains = e.target.value; else delete check.contains; }}
             maxlength="200" placeholder={t('contains')} aria-label={t('contains')} autocomplete="off">{/if}
@@ -137,7 +154,7 @@
           {#if host.snapshot_ref && !guests.some((g) => g.ref === host.snapshot_ref)}<option value={host.snapshot_ref}>{host.snapshot_ref}</option>{/if}
           {#each guests as g (g.ref)}<option value={g.ref}>{g.name}, {g.detail}</option>{/each}</select><span class="hint">{t('guest_hint')}</span></label>{/if}
       {:else}<p class="hint">{t('recovery_hint')} <a class="link" href="#/integrations">{t('integrations')}</a></p>{/if}
-      <label><span>{t('backup')}</span><input bind:value={host.backup} maxlength="1000" autocomplete="off" spellcheck="false" placeholder="restic backup /etc /srv"><span class="hint">{t('backup_hint')}</span></label>
+      <label><span>{t('backup')}</span><input bind:value={host.backup} maxlength="1000" autocomplete="off" spellcheck="false" placeholder={windows ? 'restic backup C:\\Data' : 'restic backup /etc /srv'}><span class="hint">{t(windows ? 'backup_hint_windows' : 'backup_hint')}</span></label>
       <label><span>{t('policy')}</span><select value={host.policy_id ?? 1} onchange={(e) => (host.policy_id = +e.target.value)}>{#each policies as p}<option value={p.id}>{p.id === 1 && p.name === 'Default' ? t('default_policy') : p.name}</option>{/each}</select></label>
     </section>
     <section>

@@ -125,7 +125,8 @@ class HostBody(Body):
     name: Annotated[str, StringConstraints(strip_whitespace=True), must(fleet.valid_name)]
     address: Address
     port: Port = 22
-    user: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64), must(fleet.USER.match)]
+    system: Literal["linux", "windows"] = "linux"
+    user: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
     key_id: int
     sudo_password: str | None = Field(None, max_length=256)   # None: leave as it is
     host_key: Annotated[str, Field(max_length=2000), must(fleet.HOST_KEY.match)]
@@ -514,6 +515,11 @@ async def scan_host(body: Scan):
 
 
 def host_values(body, app):
+    windows = body.system == "windows"
+    if not (fleet.WINDOWS_USER if windows else fleet.USER).match(body.user):
+        raise Problem(422, "invalid", field="user")
+    if windows and any(c["type"] == "container" for c in body.checks):
+        raise Problem(422, "invalid", field="checks")
     if not app.db.one("SELECT 1 FROM keys WHERE id = ?", body.key_id):
         raise Problem(400, "no_key")
     if body.policy_id and not app.db.one("SELECT 1 FROM policies WHERE id = ?", body.policy_id):

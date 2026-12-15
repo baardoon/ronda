@@ -23,6 +23,7 @@ KINDS = {
     "rollback": (ROLLBACK, "search"),
 }
 DEFAULTS = {"parallel": 3, "max_consecutive_failures": 3, "step_timeout": 3600, "snapshot_days": 7}
+WINDOWS_TIMEOUT = 4 * 3600
 LIMITS = {"parallel": (1, 50), "max_consecutive_failures": (0, 1000), "step_timeout": (60, 86400),
           "snapshot_days": (0, 365)}   # 0: never deleted
 ROWS = """SELECT hosts.*, keys.private, security_only, exclude, snapshot, auto_rollback, policies.reboot AS reboot_policy
@@ -77,6 +78,8 @@ class Manager:
         workspace = Workspace(rows, self.vault, groups)
         try:
             limits = {k: v for k, v in self.settings().items() if k != "snapshot_days"}
+            if any(r["system"] == "windows" for r in rows):   # its updates can take hours
+                limits["step_timeout"] = max(limits["step_timeout"], WINDOWS_TIMEOUT)
             settings = load_settings(data_dir=str(self.data_dir), inventory=str(workspace.inventory), **limits)
             engine = build(settings, workspace)
         except BaseException:

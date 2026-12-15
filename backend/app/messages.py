@@ -110,6 +110,10 @@ PHRASES = [   # English, Spanish, French. The most specific first.
     ("There are hosts in progress. Wait until they finish.", "Hay equipos en curso. Espera a que terminen.", "Des machines sont en cours. Attendez qu'elles terminent."),
     ("There are no playbooks in those files.", "No hay ningún playbook en esos archivos.", "Il n'y a aucun playbook dans ces fichiers."),
     ("Two files cannot be saved together: {0}", "Dos archivos no se pueden guardar juntos: {0}", "Deux fichiers ne peuvent pas être enregistrés ensemble : {0}"),
+    ("{0} is not supported yet: it needs Windows Server 2022 or later.", "{0} todavía no es compatible: hace falta Windows Server 2022 o posterior.", "{0} n'est pas encore pris en charge : il faut Windows Server 2022 ou plus récent."),
+    ("The user is not an administrator.", "El usuario no es administrador.", "L'utilisateur n'est pas administrateur."),
+    ("The Windows Update service is disabled.", "El servicio Windows Update está desactivado.", "Le service Windows Update est désactivé."),
+    ("Containers cannot be checked on Windows.", "En Windows no se pueden comprobar contenedores.", "Les conteneurs ne peuvent pas être vérifiés sous Windows."),
 ]
 PATTERNS = [(re.compile(re.sub(r"\\\{\d\\\}", "(.*?)", re.escape(english)), re.S), others) for english, *others in PHRASES]
 
