@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Check services, TCP ports and URLs, with retries."""
 import json
+import os
+import re
 import shutil
 import socket
 import ssl
@@ -31,7 +33,18 @@ def container_problem(name, timeout):
     return "container %s does not exist" % name
 
 
+def openrc(*args, timeout=30):
+    """None where there is systemd."""
+    if shutil.which("systemctl"):
+        return None
+    path = os.environ.get("PATH", "") + ":/sbin:/usr/sbin"
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PATH=path, NO_COLOR="1"))
+
+
 def failed_units():
+    done = openrc("rc-status", "--nocolor", "--crashed")
+    if done:
+        return sorted(line.split()[0] for line in done.stdout.splitlines() if line.strip())
     done = subprocess.run(["systemctl", "list-units", "--failed", "--plain", "--no-legend", "--full"],
                           capture_output=True, text=True, timeout=30)
     return sorted(line.split()[0] for line in done.stdout.splitlines() if line.strip())
@@ -41,6 +54,10 @@ def problem(check, timeout):
     """None if the check passes, otherwise what is wrong."""
     try:
         if check["type"] == "service":
+            done = openrc("rc-service", "--nocolor", "--", re.sub(r"\.service$", "", check["name"]), "status", timeout=timeout)
+            if done:
+                said = re.search(r"status: (\w+)", done.stdout + done.stderr)
+                return "service %s is %s" % (check["name"], said.group(1) if said else "unknown") if done.returncode else None
             done = subprocess.run(["systemctl", "is-active", "--", check["name"]],
                                   capture_output=True, text=True, timeout=timeout)
             if done.returncode:
@@ -98,7 +115,7 @@ def main():
             problems += ["%s has started to fail" % unit for unit in failing if unit not in before]
         if not problems:
             done = "%d checks passed." % len(checks) if checks else \
-                "No checks are configured for this host: only failed systemd units were looked at."
+                "No checks are configured for this host: only failed services were looked at."
             module.exit_json(changed=False, failed_units=failing, stdout="\n".join(log + [done]))
         log += ["Attempt %d of %d: %s" % (attempt, retries, text) for text in problems]
         if attempt < retries:

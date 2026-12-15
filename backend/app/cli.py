@@ -68,7 +68,8 @@ async def follow(engine, plain):
     # SIGHUP: the terminal was closed or the SSH session dropped.
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         loop.add_signal_handler(number, engine.stop)
-    screen = view.choose_view(engine.run.state.hosts or engine.hosts, plain)
+    steps = engine._opening[1].get("steps") or engine.run.state.step_names
+    screen = view.choose_view(engine.run.state.hosts or engine.hosts, steps, plain)
 
     def draw(event, state):
         # Having nowhere to write must not stop an upgrade.

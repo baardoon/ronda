@@ -16,6 +16,7 @@ STATE = ROOT / "tests/lab/.state"
 INVENTORY = STATE / "inventory.yml"
 GOOD = ["debian-root", "debian-sudo", "ubuntu-sudo"]
 RPM = ["fedora-root", "rocky-sudo"]   # DNF 5 and 4
+APK = "alpine-root"                    # without systemd
 BROKEN = "ubuntu-broken"
 CLI = [sys.executable, "-m", "app.cli"]
 
@@ -33,6 +34,8 @@ def cli(tmp_path):
 
 
 def installed(host):
+    if host == APK:
+        return docker(host, "apk list -I lab-app lab-lib | sort | sed 's/lab-[a-z]*-\\([0-9.]*\\)-.*/\\1/' | xargs")
     query = "rpm -q --qf '%{VERSION} '" if host in RPM else "dpkg-query -W -f '${Version} '"
     return docker(host, f"{query} lab-app lab-lib")
 
@@ -69,11 +72,11 @@ def changed_inventory(tmp_path, host=None, **values):
 @pytest.mark.parametrize("snapshots", ["none", "simulated"])
 def test_three_update_and_the_broken_one_does_not_matter(cli, fresh, snapshots):
     fresh()
-    assert {installed(h) for h in [*GOOD, *RPM, BROKEN]} == {"1.0 1.0"}
+    assert {installed(h) for h in [*GOOD, *RPM, APK, BROKEN]} == {"1.0 1.0"}
     out = cli("run", "--snapshot-provider", snapshots, code=1)
 
-    assert results(cli.data) == {**dict.fromkeys(GOOD + RPM, "changed"), BROKEN: "failed"}
-    for host in GOOD + RPM:
+    assert results(cli.data) == {**dict.fromkeys([*GOOD, *RPM, APK], "changed"), BROKEN: "failed"}
+    for host in [*GOOD, *RPM, APK]:
         assert installed(host) == "2.0 2.0"
         assert served(host) == ("2.0", "2.0"), "the service was not restarted"
         assert "edited by the administrator" in docker(host, "cat /etc/lab-app.conf")
@@ -84,7 +87,7 @@ def test_three_update_and_the_broken_one_does_not_matter(cli, fresh, snapshots):
     assert "answered 503" in out
     for found in (e for e in events(cli.data) if e["type"] == "step_finished" and e["step"] == "search"):
         assert {p["name"]: (p["current"][:3], p["candidate"][:3], p["security"]) for p in found["data"]["packages"]} == {
-            "lab-app": ("1.0", "2.0", False), "lab-lib": ("1.0", "2.0", True)}, found["host"]
+            "lab-app": ("1.0", "2.0", False), "lab-lib": ("1.0", "2.0", found["host"] != APK)}, found["host"]
 
     password = (STATE / "sudo-password").read_text()
     written = [p for p in cli.data.rglob("*") if p.is_file()]
@@ -97,7 +100,7 @@ def test_three_update_and_the_broken_one_does_not_matter(cli, fresh, snapshots):
     cli("retry", run_id, "--plain")
     assert steps(cli.data, BROKEN, before) == [("check_after", "ok")]
     if snapshots == "simulated":
-        assert len(list((cli.data / "simulated-snapshots").iterdir())) == 6
+        assert len(list((cli.data / "simulated-snapshots").iterdir())) == 7
         cli("rollback", run_id, BROKEN, "--yes")
         assert results(cli.data)[BROKEN] == "reverted"
 

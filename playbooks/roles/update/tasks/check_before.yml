@@ -1,8 +1,8 @@
 - name: Check that the system is supported
   ansible.builtin.assert:
-    that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5'] and ansible_facts.service_mgr == 'systemd'
+    that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5', 'apk'] and ansible_facts.service_mgr in ['systemd', 'openrc']
     fail_msg: >-
-      {{ ansible_facts.distribution }} is not supported yet: it needs APT or DNF, and systemd.
+      {{ ansible_facts.distribution }} is not supported yet: it needs APT, DNF or APK, and systemd or OpenRC.
     quiet: true
 
 - name: Check free space and the package manager

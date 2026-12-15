@@ -244,6 +244,8 @@ class PlaybookRun:
             message = next((c.message for c in columns.values() if c.status == "failed"), "")
             if host in bad or (not known and message):
                 end = "failed"
+            elif status == "canceled" and not columns:
+                end = "not_started"
             elif status == "canceled":
                 end = "interrupted"
                 message = "Cut short by a person." if self.cancelled else "Stopped between two tasks."

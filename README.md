@@ -7,7 +7,7 @@ For each host: check that it is healthy, search for updates, take a snapshot,
 upgrade, restart the services that need it, and check again. A host that fails
 does not affect the others.
 
-> **Status: 0.4.** Debian, Ubuntu, Fedora and Rocky Linux are supported. Snapshots need Proxmox VE, and
+> **Status: 0.4.** Debian, Ubuntu, Fedora, Rocky Linux and Alpine are supported. Snapshots need Proxmox VE, and
 > that integration has only been tested against a simulated server so far.
 
 In English, Spanish and French.

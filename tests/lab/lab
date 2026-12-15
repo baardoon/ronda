@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".state"
 USERS = {"debian-root": "root", "debian-sudo": "ops", "ubuntu-sudo": "ops", "ubuntu-broken": "root",
-         "fedora-root": "root", "rocky-sudo": "ops"}
+         "fedora-root": "root", "rocky-sudo": "ops", "alpine-root": "root"}
 
 
 def compose(*args, capture=False):
@@ -43,7 +43,7 @@ def create_secrets():
 
 def wait_until_ready(host):
     deadline = time.monotonic() + 60
-    probe = ("systemctl is-active --quiet lab-access lab-app && "
+    probe = ("{ ! command -v systemctl > /dev/null || systemctl is-active --quiet lab-access lab-app; } && "
              "python3 -c 'import socket; [socket.create_connection((\"127.0.0.1\", p), 2) for p in (22, 8080)]' && "
              "cat /etc/ssh/ssh_host_ed25519_key.pub")
     while True:

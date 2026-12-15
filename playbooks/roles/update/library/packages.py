@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""The package manager of the host, whichever it is: APT or DNF.
+"""The package manager of the host, whichever it is: APT, DNF or APK.
 
   ready    fail unless it can be used safely: space, locks and no broken packages
   pending  what an upgrade would do, and the command that does it
@@ -191,6 +191,60 @@ class Dnf:
         return packages, self.removals(plan.stdout), left_out, ["dnf", "-y", *arguments], text
 
 
+class Apk:
+    """It has no list of security updates, and leaves new configuration files aside as .apk-new."""
+    locks = []   # it waits on its own
+    # (1/2) Upgrading musl (1.2.5-r0 -> 1.2.5-r1)
+    STEP = re.compile(r"^\(\s*\d+/\d+\) (Upgrading|Downgrading|Replacing|Installing|Purging) (\S+) \((?:(\S+) -> )?(\S+?)\)")
+
+    def __init__(self, lock_timeout):
+        self.base = ["apk", "--no-progress", "--wait", str(lock_timeout)]
+
+    def check(self):
+        done = run(*self.base, "info", "-e", "apk-tools")
+        if done.returncode:
+            raise Problem("The package database cannot be read.", done)
+
+    def repair(self):
+        return ""
+
+    def refresh(self):
+        done = run(*self.base, "update")
+        if done.returncode:
+            raise Problem("Could not refresh the package lists. " + " ".join((done.stderr or done.stdout).split())[:500], done)
+
+    @classmethod
+    def parse(cls, text):
+        packages, removals = [], []
+        for action, name, current, candidate in filter(None, (m and m.groups() for m in map(cls.STEP.match, text.splitlines()))):
+            if action == "Purging":
+                removals.append(name)
+            else:
+                packages.append({"name": name, "current": current or "", "candidate": candidate, "security": False})
+        return packages, removals
+
+    def simulate(self, names):
+        plan = run(*self.base, "upgrade", "--simulate", *names)
+        if plan.returncode:
+            raise Problem("APK cannot work out the upgrade.", plan)
+        return (*self.parse(plan.stdout), plan.stdout)
+
+    def pending(self, security_only, exclude):
+        if security_only:
+            raise Problem("Alpine does not say which updates are for security. Use a policy that updates everything.")
+        names, left_out = [], []
+        packages, removals, text = self.simulate(names)
+        if exclude:
+            chosen, left_out = choose(packages, False, exclude)
+            packages, removals, names = [], [], [p["name"] for p in chosen]
+            if names:
+                packages, removals, text = self.simulate(names)
+                forced = [p["name"] for p in packages if excluded(p["name"], exclude)]
+                if forced:
+                    raise Problem("Excluded, but other updates need it: %s." % ", ".join(forced))
+        return packages, removals, left_out, [*self.base, "upgrade", *names], text
+
+
 def locked(paths):
     for path in filter(os.path.exists, paths):
         with open(path, "r+") as f:
@@ -230,7 +284,7 @@ def main():
         "exclude": {"type": "list", "elements": "str", "default": []},
     })
     options = module.params
-    manager = (Apt if shutil.which("apt-get") else Dnf)(options["lock_timeout"])
+    manager = (Apt if shutil.which("apt-get") else Apk if shutil.which("apk") else Dnf)(options["lock_timeout"])
     try:
         if options["action"] == "ready":
             ready(manager, options["min_free_mb"], options["lock_timeout"])

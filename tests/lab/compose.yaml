@@ -43,6 +43,11 @@ services:
     hostname: rocky-sudo
     build: {context: image, dockerfile: Dockerfile.rpm, args: {BASE: "rockylinux/rockylinux:9", ACCESS: sudo}}
     environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"}
+  alpine-root:
+    <<: *host
+    hostname: alpine-root
+    build: {context: image, dockerfile: Dockerfile.alpine}
+    environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"}
 
 networks:
   lab: {}

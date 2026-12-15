@@ -1,0 +1,13 @@
+# The same as Dockerfile, with APK and OpenRC instead of systemd.
+FROM alpine:3.25 AS packages
+RUN apk add --no-cache gcc musl-dev openssl
+COPY pkg /src
+RUN sh /src/build-apk.sh /repo
+
+FROM alpine:3.25
+RUN apk add --no-cache openrc openssh python3
+COPY --from=packages /repo /srv/repo
+COPY setup-alpine.sh /tmp/setup.sh
+RUN sh /tmp/setup.sh && rm /tmp/setup.sh
+STOPSIGNAL SIGTERM
+CMD ["/sbin/init"]

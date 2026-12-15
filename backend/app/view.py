@@ -3,8 +3,6 @@ import shutil
 import sys
 import time
 
-from .state import ALL_STEPS
-
 TITLES = {"check_before": "Check", "search": "Search", "backup": "Backup", "snapshot": "Snapshot",
           "upgrade": "Upgrade", "restart": "Restart", "check_after": "Verify", "rollback": "Go back"}
 # The symbol alone is enough: colour only reinforces it.
@@ -114,9 +112,9 @@ def stopping(state):
     return f"{why}: finishing the hosts in progress, no more will start."
 
 
-def choose_view(state_hosts, plain=False, out=sys.stdout):
+def choose_view(state_hosts, steps, plain=False, out=sys.stdout):
     size = shutil.get_terminal_size()
-    width = max([4, *map(len, state_hosts)]) + 2 + 12 * len(ALL_STEPS) + 12
+    width = max([4, *map(len, state_hosts)]) + 2 + 12 * len(steps) + 12
     # A line that wraps, or a table taller than the screen, cannot be redrawn.
     fits = len(state_hosts) + 4 < size.lines and width <= size.columns
     return LiveView(out) if out.isatty() and fits and not plain else PlainView(out)

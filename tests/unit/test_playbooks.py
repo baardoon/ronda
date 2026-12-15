@@ -1,6 +1,7 @@
 """Playbooks from a Git repository: approval, columns and results."""
 import os
 import subprocess
+import time
 
 import pytest
 from helpers import FakeProvider
@@ -187,6 +188,8 @@ def test_stop_between_tasks(web, origin):  # noqa: F811
     client.post(f"/api/runs/{number}/stop")
     run = finish(client, number)
     assert run["status"] == "stopped" and run["hosts"][0]["message"] == "Stopped between two tasks."
+    client.app.state.manager.launch = lambda *args: (time.sleep(0.3), ("canceled", 254))[1]
+    assert play(client, repository, host)["hosts"][0]["status"] == "not_started"
 
 
 @pytest.mark.parametrize("policy, error, runs", [("available", None, True), ("never", "full", True), ("available", "full", False), ("always", "full", False)])

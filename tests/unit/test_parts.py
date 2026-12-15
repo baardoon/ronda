@@ -171,3 +171,22 @@ def test_the_reason_inside_a_failed_module():
     inner = {"msg": "The module interpreter '/usr/bin/python3' was not found.", "module_stderr": "not found"}
     assert _reason({"msg": "The following modules failed to execute: ansible.legacy.setup.",
                     "failed_modules": {"ansible.legacy.setup": inner}}, "runner_on_failed") == inner["msg"]
+
+
+def test_parse_the_plan_of_apk():
+    text = """(1/3) Upgrading musl (1.2.5-r0 -> 1.2.5-r1)
+(2/3) Installing new-lib (2.0-r0)
+(3/3) Purging old-lib (1.0-r3)
+OK: 12 MiB in 20 packages"""
+    packages, removals = package_manager.Apk.parse(text)
+    assert packages == [{"name": "musl", "current": "1.2.5-r0", "candidate": "1.2.5-r1", "security": False},
+                        {"name": "new-lib", "current": "", "candidate": "2.0-r0", "security": False}]
+    assert removals == ["old-lib"]
+
+
+def test_the_table_fits_in_a_normal_terminal(monkeypatch):
+    from app.state import ALL_STEPS, STEPS
+    monkeypatch.setattr(view.shutil, "get_terminal_size", lambda: view.shutil.os.terminal_size((100, 30)))
+    out = type("Terminal", (), {"isatty": lambda self: True})()
+    assert isinstance(view.choose_view(["web1"], STEPS, out=out), view.LiveView)
+    assert isinstance(view.choose_view(["web1"], ALL_STEPS, out=out), view.PlainView)
