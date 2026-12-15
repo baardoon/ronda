@@ -1,0 +1,8 @@
+- name: Check that the host is still healthy
+  health_check:
+    checks: "{{ update_checks }}"
+    retries: "{{ update_check_retries }}"
+    delay: "{{ update_check_delay }}"
+    timeout: "{{ update_check_timeout }}"
+    # From check_before: the same ansible-playbook, or a variable of the application.
+    failed_before: "{{ update_failed_units | default(update_health.failed_units | default(omit)) }}"

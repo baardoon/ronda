@@ -1,0 +1,117 @@
+"""SQLite: users, hosts, keys and the list of runs. Events and output are files."""
+import contextlib
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+# Never edit a migration that has been released: add another one.
+MIGRATIONS = [
+    """
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password TEXT NOT NULL, language TEXT NOT NULL DEFAULT 'en', created REAL NOT NULL);
+    CREATE TABLE sessions (
+      token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+      created REAL NOT NULL, used REAL NOT NULL);
+    CREATE TABLE keys (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      public TEXT NOT NULL, private BLOB NOT NULL, created REAL NOT NULL);
+    CREATE TABLE hosts (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      address TEXT NOT NULL, port INTEGER NOT NULL, user TEXT NOT NULL,
+      key_id INTEGER NOT NULL REFERENCES keys, sudo_password BLOB, host_key TEXT NOT NULL,
+      critical INTEGER NOT NULL, is_self INTEGER NOT NULL, tags TEXT NOT NULL, checks TEXT NOT NULL,
+      created REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'unknown', message TEXT NOT NULL DEFAULT '',
+      packages TEXT, checked REAL, updated REAL, reboot INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE runs (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL, user TEXT NOT NULL, status TEXT NOT NULL,
+      started REAL NOT NULL, finished REAL, hosts TEXT NOT NULL, counts TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE audit (
+      id INTEGER PRIMARY KEY, time REAL NOT NULL, user TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL);
+    """,
+    """
+    CREATE TABLE policies (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      security_only INTEGER NOT NULL DEFAULT 0, exclude TEXT NOT NULL DEFAULT '[]',
+      snapshot TEXT NOT NULL DEFAULT 'available', auto_rollback INTEGER NOT NULL DEFAULT 0,
+      reboot TEXT NOT NULL DEFAULT 'never');
+    INSERT INTO policies (id, name) VALUES (1, 'Default');
+    CREATE TABLE integrations (
+      id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      config TEXT NOT NULL, secret BLOB, created REAL NOT NULL);
+    CREATE TABLE snapshots (
+      id INTEGER PRIMARY KEY, integration_id INTEGER NOT NULL REFERENCES integrations ON DELETE CASCADE,
+      ref TEXT NOT NULL, name TEXT NOT NULL, host_id INTEGER REFERENCES hosts ON DELETE SET NULL,
+      run_id TEXT NOT NULL, created REAL NOT NULL, error TEXT NOT NULL DEFAULT '',
+      UNIQUE (integration_id, ref, name));
+    ALTER TABLE hosts ADD COLUMN policy_id INTEGER REFERENCES policies;
+    ALTER TABLE hosts ADD COLUMN integration_id INTEGER REFERENCES integrations;
+    ALTER TABLE hosts ADD COLUMN snapshot_ref TEXT NOT NULL DEFAULT '';
+    ALTER TABLE hosts ADD COLUMN left_out TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE runs ADD COLUMN snapshot_id INTEGER REFERENCES snapshots ON DELETE SET NULL;
+    """,
+]
+
+
+class Database:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path.touch(mode=0o600)
+        self.connection = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
+        self.thread = None
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA journal_mode=WAL")
+        self.connection.execute("PRAGMA foreign_keys=ON")
+        self.migrate()
+
+    def migrate(self):
+        version = self.one("PRAGMA user_version")["user_version"]
+        if version > len(MIGRATIONS):
+            raise RuntimeError("The database belongs to a newer version of the application.")
+        if 0 < version < len(MIGRATIONS):
+            copy = self.path.with_name(f"{self.path.name}.v{version}-{int(time.time())}.bak")
+            copy.touch(mode=0o600)
+            with contextlib.closing(sqlite3.connect(copy)) as backup:
+                self.connection.backup(backup)
+        for number, script in enumerate(MIGRATIONS[version:], version + 1):
+            self.connection.executescript(f"BEGIN; {script} PRAGMA user_version={number}; COMMIT;")
+
+    def _execute(self, query, args):
+        # Created in one thread and then used in another, but never in two at once.
+        # Sharing it gives wrong answers without any error, so it is checked here.
+        self.thread = self.thread or threading.get_ident()
+        if threading.get_ident() != self.thread:
+            raise RuntimeError("The database was used from another thread.")
+        return self.connection.execute(query, args)
+
+    def start_serving(self):
+        self.thread = threading.get_ident()
+
+    def all(self, query, *args):
+        return [dict(row) for row in self._execute(query, args)]
+
+    def one(self, query, *args):
+        row = self._execute(query, args).fetchone()
+        return dict(row) if row else None
+
+    def run(self, query, *args):
+        return self._execute(query, args)
+
+    def insert(self, table, **values):
+        columns = ", ".join(values)
+        marks = ", ".join("?" * len(values))
+        return self.run(f"INSERT INTO {table} ({columns}) VALUES ({marks})", *values.values()).lastrowid
+
+    def update(self, table, row_id, **values):
+        assigned = ", ".join(f"{name} = ?" for name in values)
+        return self.run(f"UPDATE {table} SET {assigned} WHERE id = ?", *values.values(), row_id).rowcount
+
+    def audit(self, user, action, target=""):
+        self.insert("audit", time=time.time(), user=user, action=action, target=target)
+
+    def close(self):
+        self.connection.close()

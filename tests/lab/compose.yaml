@@ -1,0 +1,38 @@
+# Use ./lab instead of calling Compose directly: it creates the keys first.
+name: update-lab
+
+x-host: &host
+  # systemd needs to write to its own cgroup. Nothing here is privileged.
+  security_opt: ["writable-cgroups=true"]
+  cgroup: private
+  restart: unless-stopped   # so that a reboot comes back
+  tmpfs: ["/run", "/run/lock", "/tmp"]
+  networks: [lab]
+  ports: ["127.0.0.1::22"]
+
+services:
+  debian-root:
+    <<: *host
+    hostname: debian-root
+    build: {context: image, args: {BASE: "debian:13-slim", ACCESS: root}}
+    environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"}
+  debian-sudo:
+    <<: *host
+    hostname: debian-sudo
+    build: {context: image, args: {BASE: "debian:12-slim", ACCESS: sudo}}
+    environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"}
+  ubuntu-sudo:
+    <<: *host
+    hostname: ubuntu-sudo
+    build: {context: image, args: {BASE: "ubuntu:26.04", ACCESS: sudo}}
+    environment:
+      LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"
+      LAB_SUDO_PASSWORD: "${LAB_SUDO_PASSWORD}"
+  ubuntu-broken:
+    <<: *host
+    hostname: ubuntu-broken
+    build: {context: image, args: {BASE: "ubuntu:24.04", ACCESS: root}}
+    environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}", LAB_BREAK_V2: "1"}
+
+networks:
+  lab: {}

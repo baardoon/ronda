@@ -1,0 +1,9 @@
+- name: Restart services
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Restart services
+      ansible.builtin.include_role:
+        name: update
+        tasks_from: restart

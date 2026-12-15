@@ -1,0 +1,77 @@
+<script>
+  import { api, app, loadSession, refresh, t, when } from './lib/app.svelte.js';
+  import Palette from './lib/Palette.svelte';
+  import Gate from './pages/Gate.svelte';
+  import HostForm from './pages/HostForm.svelte';
+  import Hosts from './pages/Hosts.svelte';
+  import Integrations from './pages/Integrations.svelte';
+  import Keys from './pages/Keys.svelte';
+  import Policies from './pages/Policies.svelte';
+  import Run from './pages/Run.svelte';
+  import Runs from './pages/Runs.svelte';
+  import Settings from './pages/Settings.svelte';
+
+  let palette = $state(false), error = $state('');
+  const parts = $derived(app.path.split('/').slice(1));
+  const pending = $derived((app.hosts ?? []).filter((h) => h.packages?.length).length);
+  const running = $derived(app.runs.filter((r) => r.status === 'running').length);
+
+  async function begin() {
+    error = '';
+    try { await loadSession(); } catch (e) { error = e.text; setTimeout(begin, 3000); }
+  }
+  begin();
+  // Runs update their own page at once; this keeps the counters and lists honest.
+  setInterval(() => app.user && !document.hidden && refresh().catch(() => {}), 10000);
+
+  $effect(() => { document.title = app.project && app.project[0].toUpperCase() + app.project.slice(1); });
+  $effect(() => { document.documentElement.lang = app.language; });
+  async function logout() {
+    await api('POST', '/logout').catch(() => {});
+    app.user = app.hosts = null;
+  }
+  function keys(e) {
+    if (app.user && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette = true; }
+  }
+  const at = (page) => (parts[0] === page ? 'page' : undefined);
+</script>
+
+<svelte:window onkeydown={keys} />
+
+{#if !app.ready}
+  <div class="gate"><p class="mid">{error || t('loading')}</p></div>
+{:else if !app.user}
+  <Gate />
+{:else}
+  <div class="shell">
+    <nav class="nav">
+      <b>{app.project}</b>
+      <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
+      <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
+      <a href="#/policies" aria-current={at('policies')}>{t('policies')}</a>
+      <a href="#/integrations" aria-current={at('integrations')}>{t('integrations')}</a>
+      <a href="#/keys" aria-current={at('keys')}>{t('keys')}</a>
+      <a href="#/settings" aria-current={at('settings')}>{t('settings')}</a>
+      {#if app.runs.length}
+        <small>{t('recent')}</small>
+        {#each app.runs.slice(0, 5) as run (run.id)}
+          <a class="past" href="#/runs/{run.id}"><span>{t('kind_' + run.kind)}</span><i>{when(run.started).split(',')[0]}</i></a>
+        {/each}
+      {/if}
+      <button class="end" onclick={logout}>{t('logout')}<i>{app.user}</i></button>
+    </nav>
+    <main>
+      {#if parts[0] === 'runs' && parts[1]}
+        {#key parts[1]}<Run id={parts[1]} onfind={() => (palette = true)} />{/key}
+      {:else if parts[0] === 'runs'}<Runs />
+      {:else if parts[0] === 'keys'}<Keys />
+      {:else if parts[0] === 'policies'}<Policies />
+      {:else if parts[0] === 'integrations'}<Integrations />
+      {:else if parts[0] === 'settings'}<Settings />
+      {:else if parts[1] === 'new'}<HostForm />
+      {:else if parts[2] === 'edit'}{#key parts[1]}<HostForm id={+parts[1]} />{/key}
+      {:else}<Hosts selected={+parts[1] || null} onfind={() => (palette = true)} />{/if}
+    </main>
+  </div>
+  {#if palette}<Palette onclose={() => (palette = false)} />{/if}
+{/if}

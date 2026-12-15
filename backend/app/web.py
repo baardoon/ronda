@@ -1,0 +1,692 @@
+"""HTTP API and the static files of the interface."""
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import sqlite3
+import time
+from importlib.metadata import packages_distributions, version
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Cookie, Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+from . import auth, fleet, vault
+from .db import Database
+from .errors import UserError
+from .integrations import PROVIDERS
+from .manager import LIMITS, ROWS, InUse, Manager, output
+from .state import ALL_STEPS
+
+log = logging.getLogger("uvicorn.error")
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+PROJECT = packages_distributions()["app"][0]
+HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+                               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class Problem(Exception):
+    """An error the interface knows how to explain, by its code."""
+
+    def __init__(self, status, code, message=""):
+        self.status, self.code, self.message = status, code, message
+
+
+def must(check):
+    def validate(value):
+        if not check(value):
+            raise ValueError("not valid")
+        return value
+    return AfterValidator(validate)
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+Password = Annotated[str, Field(min_length=auth.MIN_PASSWORD, max_length=256)]
+Address = Annotated[str, StringConstraints(strip_whitespace=True, max_length=253), must(fleet.valid_address)]
+Port = Annotated[int, Field(ge=1, le=65535)]
+Language = Literal["en", "es"]
+
+
+class Setup(Body):
+    code: str = Field(max_length=100)
+    name: Text
+    password: Password
+    language: Language = "en"
+
+
+class Login(Body):
+    name: str = Field(max_length=64)
+    password: str = Field(max_length=256)
+
+
+class NewPassword(Body):
+    current: str = Field(max_length=256)
+    password: Password
+
+
+class Profile(Body):
+    language: Language
+
+
+class NewKey(Body):
+    name: Text
+    private: str = Field("", max_length=20_000)   # empty: create one
+    passphrase: str = Field("", max_length=256)
+
+
+class Scan(Body):
+    address: Address
+    port: Port = 22
+
+
+class HostBody(Body):
+    name: Annotated[str, StringConstraints(strip_whitespace=True), must(fleet.valid_name)]
+    address: Address
+    port: Port = 22
+    user: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64), must(fleet.USER.match)]
+    key_id: int
+    sudo_password: str | None = Field(None, max_length=256)   # None: leave as it is
+    host_key: Annotated[str, Field(max_length=2000), must(fleet.HOST_KEY.match)]
+    critical: bool = False
+    is_self: bool = False
+    tags: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]] = \
+        Field([], max_length=20)
+    checks: list[Annotated[dict, must(fleet.valid_check)]] = Field([], max_length=20)
+    policy_id: int | None = None                              # None: the default one
+    integration_id: int | None = None
+    snapshot_ref: Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9_.:/-]*$")] = ""
+
+
+class PolicyBody(Body):
+    name: Text
+    security_only: bool = False
+    exclude: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9*?][A-Za-z0-9.+*?-]*$", max_length=100)]] = \
+        Field([], max_length=100)
+    snapshot: Literal["available", "always", "never"] = "available"
+    auto_rollback: bool = False
+    reboot: Literal["never", "needed"] = "never"
+
+
+class Connection(Body):
+    kind: Annotated[str, must(lambda kind: kind in PROVIDERS)]
+    config: dict[Annotated[str, Field(max_length=32)], Annotated[str, Field(max_length=500)]]
+
+
+class IntegrationBody(Connection):
+    name: Text
+    secret: str | None = Field(None, max_length=500)          # None: leave as it is
+
+
+class Confirmation(Body):
+    name: str = Field(max_length=64)
+
+
+class NewRun(Body):
+    kind: Literal["search", "update"]
+    hosts: list[int] = Field(min_length=1, max_length=1000)
+
+
+class Retry(Body):
+    hosts: list[str] = Field([], max_length=1000)
+
+
+class Limits(Body):
+    parallel: int = Field(ge=LIMITS["parallel"][0], le=LIMITS["parallel"][1])
+    max_consecutive_failures: int = Field(
+        ge=LIMITS["max_consecutive_failures"][0], le=LIMITS["max_consecutive_failures"][1])
+    step_timeout: int = Field(ge=LIMITS["step_timeout"][0], le=LIMITS["step_timeout"][1])
+    snapshot_days: int = Field(7, ge=LIMITS["snapshot_days"][0], le=LIMITS["snapshot_days"][1])
+
+
+# Everything that uses the database is async: plain functions run in other threads,
+# and the connection is not shared between threads.
+async def current_user(request: Request, session: Annotated[str | None, Cookie()] = None):
+    user = request.app.state.sessions.user(session)
+    if not user:
+        raise Problem(401, "login_required")
+    return user
+
+
+User = Annotated[dict, Depends(current_user)]
+public = APIRouter(prefix="/api")
+private = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
+
+
+def open_session(request, response, user_id):
+    response.set_cookie("session", request.app.state.sessions.open(user_id), max_age=auth.MAX_AGE,
+                        httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api")
+
+
+def client(request):
+    return request.client.host if request.client else ""
+
+
+@public.get("/session")
+async def session_info(request: Request, session: Annotated[str | None, Cookie()] = None):
+    app = request.app.state
+    user = app.sessions.user(session)
+    info = {"project": PROJECT, "setup": app.setup is not None, "user": None}
+    if user:
+        info.update(user=user["name"], language=user["language"], version=version(PROJECT))
+    return info
+
+
+@public.post("/setup")
+async def setup(body: Setup, request: Request, response: Response):
+    app = request.app.state
+    if not app.setup:
+        raise Problem(409, "already_set_up")
+    if app.attempts.blocked("setup"):
+        raise Problem(429, "too_many_attempts")
+    if not app.setup.matches(body.code):
+        app.attempts.failed("setup")
+        raise Problem(403, "wrong_code")
+    hashed = await asyncio.to_thread(auth.hasher.hash, body.password)
+    if not app.setup:  # two at once
+        raise Problem(409, "already_set_up")
+    app.setup = None
+    user_id = app.db.insert("users", name=body.name, password=hashed, language=body.language, created=time.time())
+    app.db.audit(body.name, "setup")
+    open_session(request, response, user_id)
+
+
+@public.post("/login")
+async def login(body: Login, request: Request, response: Response):
+    app = request.app.state
+    # Per address and user, so a stranger cannot lock the owner out from elsewhere;
+    # and per user, more generous, against many addresses at once.
+    keys = [(app.attempts, (client(request), body.name.lower())), (app.attempts_wide, body.name.lower())]
+    if any(limit.blocked(key) for limit, key in keys):
+        raise Problem(429, "too_many_attempts")
+    user = app.db.one("SELECT * FROM users WHERE name = ?", body.name)
+    if not await asyncio.to_thread(auth.check_password, user and user["password"], body.password):
+        for limit, key in keys:
+            limit.failed(key)
+        app.db.audit(body.name if user else "?", "login_failed", client(request))
+        raise Problem(403, "wrong_login")
+    app.db.audit(user["name"], "login", client(request))
+    open_session(request, response, user["id"])
+
+
+@public.post("/logout")
+async def logout(request: Request, response: Response, session: Annotated[str | None, Cookie()] = None):
+    request.app.state.sessions.close(session)
+    response.delete_cookie("session", path="/api")
+
+
+@private.put("/password")
+async def change_password(body: NewPassword, user: User, request: Request, response: Response):
+    app, key = request.app.state, ("password", user["id"])
+    if app.attempts.blocked(key):
+        raise Problem(429, "too_many_attempts")
+    if not await asyncio.to_thread(auth.check_password, user["password"], body.current):
+        app.attempts.failed(key)
+        raise Problem(403, "wrong_password")
+    hashed = await asyncio.to_thread(auth.hasher.hash, body.password)
+    app.db.update("users", user["id"], password=hashed)
+    app.sessions.close_all(user["id"])
+    app.db.audit(user["name"], "password_changed")
+    open_session(request, response, user["id"])
+
+
+@private.put("/profile")
+async def profile(body: Profile, user: User, request: Request):
+    request.app.state.db.update("users", user["id"], language=body.language)
+
+
+# Keys. The private part goes in and never comes out.
+
+@private.get("/keys")
+async def list_keys(request: Request):
+    return request.app.state.db.all(
+        "SELECT id, name, public, created, (SELECT count(*) FROM hosts WHERE key_id = keys.id) AS hosts"
+        " FROM keys ORDER BY name")
+
+
+@private.post("/keys", status_code=201)
+async def add_key(body: NewKey, user: User, request: Request):
+    app = request.app.state
+    if body.private.strip():
+        try:
+            pair = await asyncio.to_thread(vault.import_key, body.private, body.passphrase, PROJECT)
+        except UserError as error:
+            raise Problem(400, "bad_key", str(error)) from None
+    else:
+        pair = vault.generate_key(PROJECT)
+    key_id = app.db.insert("keys", name=body.name, private=app.vault.encrypt(pair[0]), public=pair[1],
+                           created=time.time())
+    app.db.audit(user["name"], "key_added", body.name)
+    return {"id": key_id, "name": body.name, "public": pair[1]}
+
+
+@private.delete("/keys/{key_id}")
+async def delete_key(key_id: int, user: User, request: Request):
+    db = request.app.state.db
+    key = db.one("SELECT name FROM keys WHERE id = ?", key_id)
+    if not key:
+        raise Problem(404, "not_found")
+    if db.one("SELECT 1 FROM hosts WHERE key_id = ?", key_id):
+        raise Problem(409, "key_in_use")
+    db.run("DELETE FROM keys WHERE id = ?", key_id)
+    db.audit(user["name"], "key_deleted", key["name"])
+
+
+# Hosts
+
+def public_host(row, busy):
+    row = {k: v for k, v in row.items() if k not in ("sudo_password", "private")} | {
+        "has_sudo_password": bool(row["sudo_password"]), "fingerprint": fleet.fingerprint(row["host_key"]),
+        "busy": row["name"] in busy}
+    for name in ("tags", "checks", "packages", "left_out"):
+        row[name] = json.loads(row[name]) if row[name] else ([] if name != "packages" else None)
+    for name in ("critical", "is_self", "reboot"):
+        row[name] = bool(row[name])
+    return row
+
+
+@private.get("/hosts")
+async def list_hosts(request: Request):
+    app = request.app.state
+    busy = app.manager.busy_hosts()
+    hosts = [public_host(r, busy) for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name")]
+    for host in hosts:
+        # Those of the machine it was before, if it was changed, cannot be used.
+        host["snapshots"] = app.db.all(
+            "SELECT id, name, run_id, created, error FROM snapshots WHERE host_id = ? AND integration_id = ? AND ref = ?"
+            " ORDER BY created DESC", host["id"], host["integration_id"], host["snapshot_ref"])
+    return hosts
+
+
+@private.post("/hosts/scan")
+async def scan_host(body: Scan):
+    try:
+        key = await asyncio.to_thread(fleet.scan, body.address, body.port)
+    except (UserError, OSError, TimeoutError) as error:
+        raise Problem(400, "no_ssh", str(error)) from None
+    return {"host_key": key, "fingerprint": fleet.fingerprint(key)}
+
+
+def host_values(body, app):
+    if not app.db.one("SELECT 1 FROM keys WHERE id = ?", body.key_id):
+        raise Problem(400, "no_key")
+    if body.policy_id and not app.db.one("SELECT 1 FROM policies WHERE id = ?", body.policy_id):
+        raise Problem(400, "not_found")
+    if body.integration_id and not app.db.one("SELECT 1 FROM integrations WHERE id = ?", body.integration_id):
+        raise Problem(400, "not_found")
+    if bool(body.integration_id) != bool(body.snapshot_ref):
+        raise Problem(422, "no_guest")
+    values = body.model_dump(exclude={"sudo_password"})
+    values.update(tags=json.dumps(sorted(set(body.tags))), checks=json.dumps(body.checks))
+    if body.sudo_password is not None:
+        values["sudo_password"] = app.vault.encrypt(body.sudo_password)
+    return values
+
+
+@private.post("/hosts", status_code=201)
+async def add_host(body: HostBody, user: User, request: Request):
+    app = request.app.state
+    host_id = app.db.insert("hosts", created=time.time(), **host_values(body, app))
+    app.db.audit(user["name"], "host_added", body.name)
+    return {"id": host_id}
+
+
+def idle_host(app, host_id):
+    row = app.db.one("SELECT * FROM hosts WHERE id = ?", host_id)
+    if not row:
+        raise Problem(404, "not_found")
+    if row["name"] in app.manager.busy_hosts():
+        raise Problem(409, "in_use")
+    return row
+
+
+@private.put("/hosts/{host_id}")
+async def edit_host(host_id: int, body: HostBody, user: User, request: Request):
+    app = request.app.state
+    row = idle_host(app, host_id)
+    # A saved password must not be sent to another machine without typing it again.
+    moved = (row["address"], row["port"], row["host_key"]) != (body.address, body.port, body.host_key)
+    if moved and row["sudo_password"] and body.sudo_password is None:
+        raise Problem(400, "sudo_password_again")
+    app.db.update("hosts", host_id, **host_values(body, app))
+    app.db.audit(user["name"], "host_edited", body.name)
+
+
+@private.delete("/hosts/{host_id}")
+async def delete_host(host_id: int, user: User, request: Request):
+    app = request.app.state
+    row = idle_host(app, host_id)
+    app.db.run("DELETE FROM hosts WHERE id = ?", host_id)
+    app.db.audit(user["name"], "host_deleted", row["name"])
+
+
+@private.post("/hosts/{host_id}/test")
+async def test_host(host_id: int, request: Request):
+    app = request.app.state
+    idle_host(app, host_id)
+    row = app.db.one(f"{ROWS} WHERE hosts.id = ?", host_id)
+    result = await app.manager.test(row)
+    failed = result.status == "failed"
+    app.db.update("hosts", host_id, status="failed" if failed else "ok", message=result.message)
+    return {"ok": not failed, "message": result.message}
+
+
+# Policies
+
+@private.get("/policies")
+async def list_policies(request: Request):
+    rows = request.app.state.db.all(
+        "SELECT *, (SELECT count(*) FROM hosts WHERE coalesce(policy_id, 1) = policies.id) AS hosts"
+        " FROM policies ORDER BY id != 1, name")
+    return [{**r, "exclude": json.loads(r["exclude"]), "security_only": bool(r["security_only"]),
+             "auto_rollback": bool(r["auto_rollback"])} for r in rows]
+
+
+@private.post("/policies", status_code=201)
+async def add_policy(body: PolicyBody, user: User, request: Request):
+    db = request.app.state.db
+    policy_id = db.insert("policies", **{**body.model_dump(), "exclude": json.dumps(body.exclude)})
+    db.audit(user["name"], "policy_saved", body.name)
+    return {"id": policy_id}
+
+
+@private.put("/policies/{policy_id}")
+async def edit_policy(policy_id: int, body: PolicyBody, user: User, request: Request):
+    db = request.app.state.db
+    if not db.update("policies", policy_id, **{**body.model_dump(), "exclude": json.dumps(body.exclude)}):
+        raise Problem(404, "not_found")
+    db.audit(user["name"], "policy_saved", body.name)
+
+
+@private.delete("/policies/{policy_id}")
+async def delete_policy(policy_id: int, user: User, request: Request):
+    db = request.app.state.db
+    policy = db.one("SELECT name FROM policies WHERE id = ?", policy_id)
+    if not policy:
+        raise Problem(404, "not_found")
+    if policy_id == 1 or db.one("SELECT 1 FROM hosts WHERE policy_id = ?", policy_id):
+        raise Problem(409, "policy_in_use")
+    db.run("DELETE FROM policies WHERE id = ?", policy_id)
+    db.audit(user["name"], "policy_deleted", policy["name"])
+
+
+# Integrations. The interface builds their forms from what each one declares.
+
+@private.get("/integrations")
+async def list_integrations(request: Request):
+    rows = request.app.state.db.all(
+        "SELECT id, kind, name, config, (SELECT count(*) FROM hosts WHERE integration_id = integrations.id) AS hosts,"
+        " (SELECT count(*) FROM snapshots WHERE integration_id = integrations.id) AS snapshots"
+        " FROM integrations ORDER BY name")
+    return {"kinds": [{"kind": k, "title": p.title, "fields": p.fields, "pinned": p.pinned} for k, p in PROVIDERS.items()],
+            "saved": [{**r, "config": json.loads(r["config"])} for r in rows]}
+
+
+def integration_values(body):
+    """The secret is declared by the integration, but it travels and is stored apart."""
+    known = {f["name"] for f in PROVIDERS[body.kind].fields if not f.get("secret")} | {"fingerprint"}
+    if not set(body.config) <= known:
+        raise Problem(422, "invalid")
+    return {k: v.strip() for k, v in body.config.items()}
+
+
+@private.post("/integrations/fingerprint")
+async def integration_fingerprint(body: Connection):
+    provider = PROVIDERS[body.kind](integration_values(body), "")
+    return {"fingerprint": await asyncio.to_thread(provider.read_fingerprint)}
+
+
+async def try_integration(body, secret):
+    """Nothing is saved until it works."""
+    config = integration_values(body)
+    await asyncio.to_thread(PROVIDERS[body.kind](config, secret).guests)
+    return config
+
+
+@private.post("/integrations", status_code=201)
+async def add_integration(body: IntegrationBody, user: User, request: Request):
+    app = request.app.state
+    config = await try_integration(body, body.secret or "")
+    integration_id = app.db.insert("integrations", kind=body.kind, name=body.name, config=json.dumps(config),
+                                   secret=app.vault.encrypt(body.secret), created=time.time())
+    app.db.audit(user["name"], "integration_saved", body.name)
+    return {"id": integration_id}
+
+
+@private.put("/integrations/{integration_id}")
+async def edit_integration(integration_id: int, body: IntegrationBody, user: User, request: Request):
+    app = request.app.state
+    saved = app.db.one("SELECT * FROM integrations WHERE id = ?", integration_id)
+    if not saved or saved["kind"] != body.kind:
+        raise Problem(404, "not_found")
+    # As with sudo: a saved secret is not sent anywhere else.
+    if body.secret is None and integration_values(body) != json.loads(saved["config"]):
+        raise Problem(400, "secret_again")
+    secret = app.vault.decrypt(saved["secret"]) if body.secret is None else body.secret
+    config = await try_integration(body, secret)
+    app.db.update("integrations", integration_id, name=body.name, config=json.dumps(config),
+                  secret=app.vault.encrypt(secret))
+    app.db.audit(user["name"], "integration_saved", body.name)
+
+
+@private.delete("/integrations/{integration_id}")
+async def delete_integration(integration_id: int, user: User, request: Request):
+    db = request.app.state.db
+    saved = db.one("SELECT name FROM integrations WHERE id = ?", integration_id)
+    if not saved:
+        raise Problem(404, "not_found")
+    if db.one("SELECT 1 FROM hosts WHERE integration_id = ?", integration_id):
+        raise Problem(409, "integration_in_use")
+    db.run("DELETE FROM integrations WHERE id = ?", integration_id)
+    db.audit(user["name"], "integration_deleted", saved["name"])
+
+
+@private.get("/integrations/{integration_id}/guests")
+async def list_guests(integration_id: int, request: Request):
+    provider = request.app.state.manager.provider(integration_id)
+    return await asyncio.to_thread(provider.guests)
+
+
+# Snapshots
+
+def snapshot_of(app, snapshot_id):
+    row = app.db.one("SELECT * FROM snapshots WHERE id = ?", snapshot_id)
+    if not row:
+        raise Problem(404, "not_found")
+    return row
+
+
+@private.post("/snapshots/{snapshot_id}/rollback", status_code=201)
+async def rollback_host(snapshot_id: int, body: Confirmation, user: User, request: Request):
+    app = request.app.state
+    snapshot = snapshot_of(app, snapshot_id)
+    host = app.db.one("SELECT name FROM hosts WHERE id = ?", snapshot["host_id"])
+    if not host:
+        raise Problem(404, "not_found")
+    # Data will be lost: the person has typed which host it is.
+    if body.name.strip() != host["name"]:
+        raise Problem(400, "wrong_confirmation")
+    return {"id": app.manager.start("rollback", [snapshot["host_id"]], user["name"], snapshot)}
+
+
+@private.delete("/snapshots/{snapshot_id}")
+async def delete_snapshot(snapshot_id: int, user: User, request: Request):
+    app = request.app.state
+    snapshot = snapshot_of(app, snapshot_id)
+    await app.manager.delete_snapshot(snapshot)
+    app.db.audit(user["name"], "snapshot_deleted", snapshot["name"])
+
+
+# Runs
+
+@private.get("/runs")
+async def list_runs(request: Request, before: float | None = None):
+    rows = request.app.state.db.all("SELECT * FROM runs WHERE started < ? ORDER BY started DESC, id DESC LIMIT 50",
+                                    before or 1e12)
+    return [{**r, "hosts": list(json.loads(r["hosts"])), "counts": json.loads(r["counts"])} for r in rows]
+
+
+@private.post("/runs", status_code=201)
+async def start_run(body: NewRun, user: User, request: Request):
+    return {"id": request.app.state.manager.start(body.kind, body.hosts, user["name"])}
+
+
+@private.get("/runs/{run_id}")
+async def get_run(run_id: str, request: Request):
+    return request.app.state.manager.state(run_id)
+
+
+@private.post("/runs/{run_id}/stop")
+async def stop_run(run_id: str, user: User, request: Request):
+    request.app.state.manager.stop(run_id, user["name"])
+
+
+@private.post("/runs/{run_id}/retry")
+async def retry_run(run_id: str, body: Retry, user: User, request: Request):
+    request.app.state.manager.retry(run_id, body.hosts, user["name"])
+
+
+@private.get("/runs/{run_id}/output")
+async def get_output(run_id: str, host: str, step: str, request: Request, offset: int = 0):
+    app = request.app.state
+    if host not in json.loads(app.manager.row(run_id)["hosts"]) or step not in ALL_STEPS or offset < 0:
+        raise Problem(404, "not_found")
+    return output(app.manager.data_dir, run_id, host, step, offset)
+
+
+@private.get("/runs/{run_id}/stream")
+async def stream_run(run_id: str, request: Request):
+    manager = request.app.state.manager
+    manager.row(run_id)
+
+    async def lines():
+        async with contextlib.aclosing(manager.watch(run_id)) as messages:
+            async for message in messages:
+                yield f"data: {json.dumps(message, ensure_ascii=False)}\n\n" if message else ": still here\n\n"
+
+    return StreamingResponse(lines(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@private.get("/settings")
+async def get_settings(request: Request):
+    return request.app.state.manager.settings()
+
+
+@private.put("/settings")
+async def put_settings(body: Limits, user: User, request: Request):
+    db = request.app.state.db
+    for name, value in body.model_dump().items():
+        db.run("INSERT INTO settings VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+               name, json.dumps(value))
+    db.audit(user["name"], "settings_changed")
+
+
+@private.get("/audit")
+async def get_audit(request: Request):
+    return request.app.state.db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
+
+
+class Guard:
+    """Security headers, and a header that a page of another site cannot send."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope["headers"])
+        if scope["method"] not in ("GET", "HEAD") and headers.get(b"x-requested-with") != b"app":
+            return await JSONResponse({"code": "forbidden"}, 403)(scope, receive, send)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                extra = dict(HEADERS)
+                if scope["path"].startswith("/api/"):
+                    extra["Cache-Control"] = "no-store"
+                message["headers"] = [*message["headers"], *((k.lower().encode(), v.encode()) for k, v in extra.items())]
+            await send(message)
+        await self.app(scope, receive, send_with_headers)
+
+
+def problem(status, code, message="", **more):
+    return JSONResponse({"code": code, "message": message, **more}, status)
+
+
+def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
+    data_dir = Path(data_dir).resolve()
+    db = Database(data_dir / "app.db")
+    empty = not db.one("SELECT 1 FROM keys") and not db.one("SELECT 1 FROM hosts")
+    secrets = vault.Vault(key_file or data_dir / "master.key", may_create=empty)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        db.start_serving()
+        if app.state.setup:
+            log.info("First start. Code to create the user: %s", app.state.setup.value)
+        app.state.manager.recover()
+        expiring = asyncio.create_task(app.state.manager.keep_expiring())
+        yield
+        expiring.cancel()
+        await app.state.manager.close()
+        db.close()
+
+    app = FastAPI(lifespan=lifespan, openapi_url=None)
+    app.state.db, app.state.vault = db, secrets
+    app.state.sessions = auth.Sessions(db)
+    app.state.attempts, app.state.attempts_wide = auth.Attempts(5), auth.Attempts(50)
+    app.state.setup = None if db.one("SELECT 1 FROM users") else auth.SetupCode()
+    app.state.manager = Manager(db, secrets, data_dir, run_step)
+    app.add_middleware(Guard)
+    app.include_router(public)
+    app.include_router(private)
+
+    @app.exception_handler(Problem)
+    async def on_problem(request, error):
+        return problem(error.status, error.code, error.message)
+
+    @app.exception_handler(InUse)
+    async def on_in_use(request, error):
+        return problem(409, "in_use", str(error))
+
+    @app.exception_handler(UserError)
+    async def on_user_error(request, error):
+        return problem(400, "error", str(error))
+
+    @app.exception_handler(LookupError)
+    async def on_missing(request, error):
+        return problem(404, "not_found")
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def on_duplicate(request, error):
+        return problem(409, "name_taken")
+
+    @app.exception_handler(RequestValidationError)
+    async def on_invalid(request, error):
+        where = [p for p in error.errors()[0]["loc"] if p != "body"]  # never the value: it may be a password
+        return problem(422, "invalid", field=str(where[0]) if where else "")
+
+    if Path(frontend).is_dir():
+        app.mount("/", StaticFiles(directory=frontend, html=True))
+    return app
+
+
+def serve(data_dir, key_file, host, port, trusted_proxies):
+    import uvicorn
+    os.umask(0o077)
+    uvicorn.run(create_app(data_dir, key_file), host=host, port=port, server_header=False,
+                proxy_headers=bool(trusted_proxies), forwarded_allow_ips=trusted_proxies or None,
+                timeout_graceful_shutdown=3)

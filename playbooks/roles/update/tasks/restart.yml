@@ -1,0 +1,28 @@
+- name: Find services still running old code
+  stale_services:
+    exclude: "{{ update_restart_exclude }}"
+  register: update_stale
+
+- name: Reboot the host
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ update_reboot_timeout }}"
+    # A container keeps the boot_id of its host, so its first process is compared too.
+    boot_time_command: sh -c "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f22 /proc/1/stat"
+  when: update_reboot == 'needed' and update_stale.reboot_required
+  register: update_rebooted
+
+- name: Restart services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: restarted
+    daemon_reload: true
+  loop: "{{ (update_stale.services + update_restart_services) | unique }}"
+  when: update_rebooted is skipped
+
+- name: Report the restarts
+  ansible.builtin.set_stats:
+    data:
+      rebooted: "{{ update_rebooted is not skipped }}"
+      restarted: "{{ [] if update_rebooted is not skipped else (update_stale.services + update_restart_services) | unique }}"
+      not_restarted: "{{ [] if update_rebooted is not skipped else update_stale.excluded }}"
+      reboot_required: "{{ update_stale.reboot_required and update_rebooted is skipped }}"

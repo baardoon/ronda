@@ -1,0 +1,9 @@
+[Unit]
+Description=Lab application
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/lib/lab/server.py
+
+[Install]
+WantedBy=multi-user.target

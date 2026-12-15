@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Test hosts in containers. Needs Docker with Compose, Python and ssh-keygen.
+
+  lab up      build and start four hosts, all with updates pending
+  lab reset   same, but starting again from clean hosts (also for one: lab reset HOST)
+  lab down    remove the hosts, their network and the generated keys
+"""
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+STATE = HERE / ".state"
+USERS = {"debian-root": "root", "debian-sudo": "ops", "ubuntu-sudo": "ops", "ubuntu-broken": "root"}
+
+
+def compose(*args, capture=False):
+    env = {**os.environ, "LAB_PUBLIC_KEY": "", "LAB_SUDO_PASSWORD": ""}
+    if (STATE / "key.pub").exists():
+        env["LAB_PUBLIC_KEY"] = (STATE / "key.pub").read_text().strip()
+        env["LAB_SUDO_PASSWORD"] = (STATE / "sudo-password").read_text()
+    return subprocess.run(
+        ["docker", "compose", "-f", str(HERE / "compose.yaml"), *args],
+        env=env, check=True, text=True, stdout=subprocess.PIPE if capture else None,
+    ).stdout
+
+
+def create_secrets():
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    if not (STATE / "key").exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "lab",
+                        "-f", str(STATE / "key")], check=True)
+    if not (STATE / "sudo-password").exists():
+        (STATE / "sudo-password").write_text(secrets.token_urlsafe(16))
+        (STATE / "sudo-password").chmod(0o600)
+
+
+def wait_until_ready(host):
+    deadline = time.monotonic() + 60
+    probe = ("systemctl is-active --quiet lab-access lab-app && "
+             "python3 -c 'import socket; [socket.create_connection((\"127.0.0.1\", p), 2) for p in (22, 8080)]' && "
+             "cat /etc/ssh/ssh_host_ed25519_key.pub")
+    while True:
+        done = subprocess.run(
+            ["docker", "compose", "-f", str(HERE / "compose.yaml"), "exec", "-T", host, "sh", "-c", probe],
+            capture_output=True, text=True, env={**os.environ, "LAB_PUBLIC_KEY": "", "LAB_SUDO_PASSWORD": ""})
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.split()[:2]
+        if time.monotonic() > deadline:
+            sys.exit(f"{host} did not start: {done.stderr.strip()}\nSee: docker compose -f {HERE}/compose.yaml logs {host}")
+        time.sleep(0.5)
+
+
+def write_inventory():
+    """JSON is valid YAML, so Ansible reads this as any other inventory."""
+    known, hosts = [], {}
+    for host, user in USERS.items():
+        # The host key is read through Docker, not through the network.
+        key = wait_until_ready(host)
+        port = int(compose("port", host, "22", capture=True).strip().rsplit(":", 1)[1])
+        known.append(f"[127.0.0.1]:{port} {' '.join(key)}\n")
+        hosts[host] = {"ansible_host": "127.0.0.1", "ansible_port": port, "ansible_user": user}
+    hosts["ubuntu-sudo"]["ansible_become_password"] = (STATE / "sudo-password").read_text()
+    (STATE / "known_hosts").write_text("".join(known))
+    common = {
+        "ansible_ssh_private_key_file": str(STATE / "key"),
+        "ansible_ssh_common_args": f"-o UserKnownHostsFile='{STATE}/known_hosts' -o IdentitiesOnly=yes -F none",
+        "ansible_python_interpreter": "/usr/bin/python3",
+        "update_check_retries": 3,
+        "update_check_delay": 1,
+        "update_checks": [
+            {"type": "service", "name": "lab-app"},
+            {"type": "tcp", "port": 8080},
+            {"type": "http", "url": "http://127.0.0.1:8080/health"},
+        ],
+    }
+    path = STATE / "inventory.yml"
+    path.touch(mode=0o600)
+    path.write_text(json.dumps({"all": {"hosts": hosts, "vars": common}}, indent=2))
+    print(f"Lab ready. Inventory: {path}")
+
+
+def main():
+    command, *hosts = sys.argv[1:] or [""]
+    if command not in ("up", "reset", "down") or not set(hosts) <= set(USERS):
+        sys.exit(__doc__)
+    if command == "down":
+        compose("down", "--rmi", "local", "--volumes")
+        shutil.rmtree(STATE, ignore_errors=True)
+        return
+    create_secrets()
+    recreate = ["--force-recreate"] if command == "reset" else []
+    compose("up", "-d", "--build", "--quiet-build", *recreate, *hosts)
+    write_inventory()
+
+
+if __name__ == "__main__":
+    main()

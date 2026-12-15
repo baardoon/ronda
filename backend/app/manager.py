@@ -1,0 +1,338 @@
+"""Runs started from the web: what is in progress, and what is written down at the end."""
+import asyncio
+import dataclasses
+import json
+import logging
+import time
+
+from .config import load_settings
+from .engine import Engine
+from .errors import UserError
+from .fleet import Workspace
+from .integrations import PROVIDERS
+from .runner import AnsibleStep, StepResult
+from .state import ROLLBACK, STEPS
+from .store import Redactor, Run, open_run
+
+log = logging.getLogger("uvicorn.error")
+KINDS = {
+    "search": ("check_before", "search"),
+    "update": STEPS,
+    "rollback": (ROLLBACK, "search"),
+}
+DEFAULTS = {"parallel": 3, "max_consecutive_failures": 3, "step_timeout": 3600, "snapshot_days": 7}
+LIMITS = {"parallel": (1, 50), "max_consecutive_failures": (0, 1000), "step_timeout": (60, 86400),
+          "snapshot_days": (0, 365)}   # 0: never deleted
+ROWS = """SELECT hosts.*, keys.private, security_only, exclude, snapshot, auto_rollback, policies.reboot AS reboot_policy
+  FROM hosts JOIN keys ON keys.id = key_id JOIN policies ON policies.id = coalesce(policy_id, 1)"""
+
+
+class InUse(UserError):
+    pass
+
+
+class Manager:
+    def __init__(self, db, vault, data_dir, run_step=None):
+        self.db, self.vault, self.data_dir, self.run_step = db, vault, data_dir, run_step
+        self.active = {}        # run id -> Engine
+        self.tasks = set()
+        self.closing = False
+        self.working = set()    # hosts with an operation outside a run
+
+    def settings(self):
+        saved = {r["name"]: json.loads(r["value"]) for r in self.db.all("SELECT * FROM settings")}
+        return {**DEFAULTS, **saved}
+
+    def busy_hosts(self):
+        return self.working | {name for engine in self.active.values() for name in engine._names}
+
+    def _rows(self, ids):
+        rows = [self.db.one(f"{ROWS} WHERE hosts.id = ?", i) for i in dict.fromkeys(ids)]
+        if not rows or None in rows:
+            raise UserError("Some hosts no longer exist.")
+        busy = self.busy_hosts() & {r["name"] for r in rows}
+        if busy:
+            raise InUse(f"Already in a run: {', '.join(sorted(busy))}.")
+        providers = {}
+        for row in rows:
+            number = row["integration_id"]
+            if number and number not in providers:
+                providers[number] = self.provider(number)
+            row["provider"] = providers.get(number)
+        return rows
+
+    def provider(self, integration_id):
+        saved = self.db.one("SELECT * FROM integrations WHERE id = ?", integration_id)
+        if not saved or saved["kind"] not in PROVIDERS:
+            raise UserError("The integration no longer exists.")
+        return PROVIDERS[saved["kind"]](json.loads(saved["config"]), self.vault.decrypt(saved["secret"]))
+
+    def _launch(self, rows, build):
+        if self.closing:
+            raise UserError("The application is shutting down.")
+        workspace = Workspace(rows, self.vault)
+        try:
+            limits = {k: v for k, v in self.settings().items() if k != "snapshot_days"}
+            settings = load_settings(data_dir=str(self.data_dir), inventory=str(workspace.inventory), **limits)
+            engine = build(settings, workspace.hosts)
+        except BaseException:
+            workspace.close()
+            raise
+        engine.watchers = set()
+        engine.run.listeners.append(lambda event, state: self._publish(engine, event, state))
+        self.active[engine.run.id] = engine
+        task = asyncio.create_task(self._follow(engine, workspace))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return engine.run.id
+
+    def start(self, kind, ids, user, snapshot=None):
+        rows = self._rows(ids)
+        steps = KINDS[kind]
+        if snapshot:
+            self._restore(rows[0], snapshot)
+        elif not any(r["provider"] and r["snapshot"] != "never" or r["snapshot"] == "always" for r in rows):
+            steps = tuple(s for s in steps if s != "snapshot")
+        run_id = self._launch(rows, lambda settings, hosts: Engine.start(
+            settings, hosts, steps=steps, run_step=self.run_step))
+        self.db.insert("runs", id=run_id, kind=kind, user=user, status="running", started=time.time(),
+                       hosts=json.dumps({r["name"]: r["id"] for r in rows}), snapshot_id=snapshot and snapshot["id"])
+        self.db.audit(user, kind, f"{run_id}: {', '.join(r['name'] for r in rows)}")
+        return run_id
+
+    def _restore(self, row, snapshot):
+        if row["is_self"]:
+            raise UserError("This application runs there.")
+        if (row["id"], row["integration_id"], row["snapshot_ref"]) != \
+                (snapshot["host_id"], snapshot["integration_id"], snapshot["ref"]):
+            raise UserError("The snapshot belongs to another machine: the host has been configured again since.")
+        row["auto_rollback"] = False
+        row["restore"] = {"id": snapshot["name"], "ref": snapshot["ref"], "created": snapshot["created"]}
+
+    def retry(self, run_id, names, user):
+        saved = self.row(run_id)
+        if run_id in self.active:
+            raise InUse("The run has not finished.")
+        run = open_run(self.data_dir, run_id)
+        names = names or [n for n, h in run.state.hosts.items() if h.status in ("failed", "interrupted")]
+        ids = json.loads(saved["hosts"])
+        if not names or not set(names) <= set(ids):
+            raise UserError("There is nothing to retry.")
+        rows = self._rows([ids[n] for n in names])
+        for row, name in zip(rows, names):
+            row["name"] = name  # it may have been renamed since
+        if saved["kind"] == "rollback":
+            snapshot = self.db.one("SELECT * FROM snapshots WHERE id = ?", saved["snapshot_id"])
+            if not snapshot:
+                raise UserError("The snapshot no longer exists.")
+            self._restore(rows[0], snapshot)
+        self._launch(rows, lambda settings, hosts: Engine.retry(settings, hosts, run, names, run_step=self.run_step))
+        self.db.update("runs", run_id, status="running", finished=None)
+        self.db.audit(user, "retry", f"{run_id}: {', '.join(names)}")
+
+    def stop(self, run_id, user):
+        if run_id in self.active:
+            self.active[run_id].stop()
+            self.db.audit(user, "stop", run_id)
+
+    def row(self, run_id):
+        row = self.db.one("SELECT * FROM runs WHERE id = ?", run_id)
+        if not row:
+            raise LookupError(run_id)
+        return row
+
+    def state(self, run_id):
+        saved = self.row(run_id)
+        engine = self.active.get(run_id)
+        state = engine.run.state if engine else open_run(self.data_dir, run_id).state
+        return {**header(state), "kind": saved["kind"], "user": saved["user"],
+                "hosts": [dataclasses.asdict(h) for h in state.hosts.values()]}
+
+    async def _follow(self, engine, workspace):
+        run_id = engine.run.id
+        try:
+            await engine.execute()
+        except Exception:
+            log.exception("Run %s stopped because of an internal error", run_id)
+        finally:
+            workspace.close()
+            del self.active[run_id]
+            try:
+                self._record(open_run(self.data_dir, run_id))
+            finally:
+                for queue in engine.watchers:
+                    queue.put_nowait(None)
+
+    def _record(self, run):
+        counts = {}
+        for host in run.state.hosts.values():
+            counts[host.status] = counts.get(host.status, 0) + 1
+        self.db.update("runs", run.id, status=run.state.status, counts=json.dumps(counts),
+                       finished=run.state.finished or time.time())
+
+    def _publish(self, engine, event, state):
+        kind = event["type"]
+        if kind == "task":
+            message = {"output": [event["host"], event["step"]]}
+        else:
+            message = {"run": header(state)}
+            if "host" in event:
+                message["host"] = dataclasses.asdict(state.hosts[event["host"]])
+            if kind in ("run_started", "run_resumed"):
+                message["hosts"] = [dataclasses.asdict(h) for h in state.hosts.values()]
+            if kind == "step_finished" and event["data"].get("snapshot"):
+                self._save_snapshot(engine, event)
+            if kind == "host_finished":
+                self._update_host(engine.run.id, state.hosts[event["host"]])
+        for queue in engine.watchers:
+            queue.put_nowait(message)
+
+    def _save_snapshot(self, engine, event):
+        row = self.db.one("SELECT hosts FROM runs WHERE id = ?", engine.run.id)
+        host_id, taken = json.loads(row["hosts"])[event["host"]], event["data"]["snapshot"]
+        self.db.run("INSERT OR IGNORE INTO snapshots (integration_id, ref, name, host_id, run_id, created)"
+                    " SELECT integration_id, ?, ?, id, ?, ? FROM hosts WHERE id = ?",
+                    taken["ref"], taken["id"], engine.run.id, event["time"], host_id)
+
+    async def delete_snapshot(self, snapshot):
+        """Only what this application took: the platform may have others."""
+        host = self.db.one("SELECT name FROM hosts WHERE id = ?", snapshot["host_id"])
+        name = host and host["name"]
+        if name in self.busy_hosts():
+            raise InUse("The host is in a run.")
+        self.working.add(name)
+        try:
+            provider = self.provider(snapshot["integration_id"])
+            await asyncio.to_thread(provider.delete, snapshot["ref"], snapshot["name"])
+            self.db.run("DELETE FROM snapshots WHERE id = ?", snapshot["id"])
+        except Exception as error:
+            self.db.update("snapshots", snapshot["id"], error=str(error))
+            raise
+        finally:
+            self.working.discard(name)
+
+    async def expire(self):
+        days = self.settings()["snapshot_days"]
+        if not days:
+            return
+        for snapshot in self.db.all("SELECT * FROM snapshots WHERE created < ?", time.time() - days * 86400):
+            try:
+                await self.delete_snapshot(snapshot)
+                self.db.audit("system", "snapshot_expired", snapshot["name"])
+            except InUse:
+                pass  # next time
+            except Exception as error:
+                log.warning("Could not delete the snapshot %s of %s: %s", snapshot["name"], snapshot["ref"], error)
+
+    async def keep_expiring(self, every=3600):
+        while True:
+            try:
+                await self.expire()
+            except Exception:
+                log.exception("Could not delete old snapshots")
+            await asyncio.sleep(every)
+
+    def _update_host(self, run_id, host):
+        """What the list of hosts shows comes from the last time each one was visited."""
+        saved = self.db.one("SELECT hosts FROM runs WHERE id = ?", run_id)
+        if not saved or host.status in ("skipped", "not_started"):
+            return
+        values = {"status": "failed" if host.status in ("failed", "reverted") else "ok", "message": host.message}
+        search = host.steps["search"]
+        if search.status == "ok":
+            values.update(checked=search.started, packages=json.dumps(search.data.get("packages", [])),
+                          left_out=json.dumps(search.data.get("left_out", [])))
+        upgrade, restart = host.steps.get("upgrade"), host.steps.get("restart")
+        undone = ROLLBACK in host.steps and "restored" in host.steps[ROLLBACK].data
+        if undone:
+            values.update(updated=None, reboot=0)
+        elif upgrade and upgrade.status == "changed":
+            values.update(packages="[]", updated=upgrade.started)
+        if restart and restart.status in ("ok", "changed") and not undone:
+            values["reboot"] = int(bool(restart.data.get("reboot_required")))
+        self.db.update("hosts", json.loads(saved["hosts"])[host.name], **values)
+
+    def recover(self):
+        """After a restart: runs cut short are marked, and their hosts checked again.
+        They are never continued without asking."""
+        ids = set()
+        for row in self.db.all("SELECT * FROM runs WHERE status = 'running'"):
+            try:
+                run = open_run(self.data_dir, row["id"])
+            except UserError:  # its files were deleted
+                self.db.update("runs", row["id"], status="interrupted", finished=time.time())
+                continue
+            run.record_interruption()
+            self._record(run)
+            saved = json.loads(row["hosts"])
+            for host in run.state.hosts.values():
+                if host.status == "interrupted" and self.db.update(
+                        "hosts", saved[host.name], status="failed", message="The last run was interrupted."):
+                    ids.add(saved[host.name])
+        if ids:
+            self.start("search", sorted(ids), "system")
+
+    async def watch(self, run_id):
+        """The whole state first, then what changes. Reconnecting is starting again."""
+        engine, queue = self.active.get(run_id), asyncio.Queue()
+        if engine:
+            engine.watchers.add(queue)
+        try:
+            yield {"full": self.state(run_id)}
+            while engine:
+                try:
+                    message = await asyncio.wait_for(queue.get(), 15)
+                except TimeoutError:
+                    yield {}  # keeps proxies from closing the connection
+                    continue
+                if message is None:
+                    break
+                yield message
+            yield {"end": True}
+        finally:
+            if engine:
+                engine.watchers.discard(queue)
+
+    async def test(self, row):
+        """Connect to a host and run the first check, without saving a run."""
+        workspace, step = Workspace([row], self.vault), self.run_step
+        try:
+            settings = load_settings(data_dir=str(self.data_dir), inventory=str(workspace.inventory), step_timeout=120)
+            step = step or AnsibleStep(settings, Redactor(workspace.hosts[0].secrets))
+            result = await asyncio.to_thread(step, row["name"], "check_before", workspace.dir / "output", lambda *_: None)
+            if result.status != "failed" and row["integration_id"]:
+                try:
+                    await asyncio.to_thread(self.provider(row["integration_id"]).validate, row["snapshot_ref"])
+                except Exception as error:
+                    return StepResult("failed", f"SSH works, but snapshots do not. {error}")
+            return result
+        finally:
+            if isinstance(step, AnsibleStep):
+                step.close()
+            workspace.close()
+
+    async def close(self):
+        self.closing = True
+        for engine in self.active.values():
+            engine.stop("shutdown")
+        if self.tasks:
+            log.info("Waiting for the hosts in progress to finish")
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+
+
+def header(state):
+    return {"id": state.id, "status": state.status, "reason": state.reason, "started": state.started,
+            "finished": state.finished, "steps": state.step_names}
+
+
+def output(data_dir, run_id, host, step, offset):
+    """A piece of the output of a step, from a byte. Names were validated by the caller."""
+    path = Run(data_dir, run_id).output_path(host, step)
+    if not path.exists():
+        return {"text": "", "next": 0}
+    with path.open("rb") as f:
+        f.seek(offset)
+        data = f.read(512 * 1024)
+    while data and data[-1] >= 0x80:  # do not cut a character in half
+        data = data[:-1]
+    return {"text": data.decode(errors="replace"), "next": offset + len(data)}

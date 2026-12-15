@@ -1,0 +1,184 @@
+<script>
+  import { tick } from 'svelte';
+  import { api, app, duration, refresh, t, when } from '../lib/app.svelte.js';
+  import Icon from '../lib/Icon.svelte';
+  import Packages from '../lib/Packages.svelte';
+  import Rollback from '../lib/Rollback.svelte';
+  let { id, onfind } = $props();
+  let run = $state(null), hosts = $state([]), meta = $state({}), error = $state(''), lost = $state(false);
+  let returning = $state(false);
+  let filter = $state('all'), sel = $state(null), raw = $state(false), now = $state(Date.now() / 1000);
+  let text = $state(''), next = 0, loading = false, again = false, source;
+
+  const touched = $derived(hosts.filter((h) => !['waiting', 'running'].includes(h.status)).length);
+  const failed = $derived(hosts.filter((h) => ['failed', 'interrupted'].includes(h.status)));
+  const live = $derived(run?.status === 'running');
+  const filters = { all: () => true, tab_running: (h) => h.status === 'running', with_failure: (h) => ['failed', 'interrupted', 'reverted'].includes(h.status),
+    tab_waiting: (h) => h.status === 'waiting', tab_done: (h) => ['ok', 'changed', 'skipped'].includes(h.status) };
+  const shown = $derived(hosts.filter(filters[filter]));
+  const host = $derived(hosts.find((h) => h.name === sel?.host));
+  const step = $derived(host?.steps[sel.step]);
+  // The way back is offered next to what failed, not only in the page of the host.
+  const saved = $derived(app.hosts?.find((h) => h.name === sel?.host));
+  const snapshot = $derived(!live && saved?.snapshots.find((s) => s.run_id === id));
+  const packages = $derived(host?.steps.search?.data.packages ?? []);
+  const listed = $derived(['upgrade', 'search'].includes(sel?.step) && packages.length > 0 && !raw);
+
+  function connect() {
+    source?.close();
+    source = new EventSource(`/api/runs/${id}/stream`);
+    source.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      lost = false;
+      if (m.full) { ({ hosts, ...meta } = m.full); run = m.full; first(); }
+      if (m.run) run = m.run;
+      if (m.hosts) { hosts = m.hosts; first(); }
+      if (m.host) { const i = hosts.findIndex((h) => h.name === m.host.name); if (i >= 0) hosts[i] = m.host; follow(m.host); }
+      if (m.output && sel?.host === m.output[0] && sel.step === m.output[1]) fetchOutput();
+      if (m.end) { source.close(); fetchOutput(); refresh().catch(() => {}); }
+    };
+    source.onerror = async () => {
+      lost = true;
+      if (source.readyState !== EventSource.CLOSED) return;   // it is already trying again
+      try { await api('GET', '/runs/' + id); setTimeout(connect, 2000); } catch (e) {
+        if (e.code === 'offline') setTimeout(connect, 2000); else { error = e.text; lost = false; }
+      }
+    };
+  }
+  connect();
+  const clock = setInterval(() => (now = Date.now() / 1000), 1000);
+  $effect(() => () => { source.close(); clearInterval(clock); });
+
+  // Show something useful without a click: the failure, or what is in progress.
+  function first() {
+    if (sel || !hosts.length || innerWidth <= 860) return;
+    const h = hosts.find((x) => x.status === 'failed') ?? hosts.find((x) => x.status === 'running') ?? hosts[0];
+    pick(h.name, stepOf(h));
+  }
+  const stepOf = (h) => run.steps.find((s) => ['failed', 'running', 'interrupted'].includes(h.steps[s].status)) ?? run.steps.findLast((s) => h.steps[s].status !== 'waiting') ?? run.steps[0];
+  let chosen = false;
+  function follow(h) {
+    if (!chosen && sel?.host === h.name && h.status === 'running') { const s = stepOf(h); if (s !== sel.step) pick(h.name, s); }
+    else if (sel?.host === h.name) fetchOutput();
+  }
+  function pick(name, s) { sel = { host: name, step: s }; raw = false; text = ''; next = 0; fetchOutput(); }
+
+  async function fetchOutput() {
+    if (!sel) return;
+    if (loading) { again = true; return; }
+    loading = true;
+    const of = sel;
+    try {
+      let part;
+      do {
+        part = await api('GET', `/runs/${id}/output?host=${encodeURIComponent(of.host)}&step=${of.step}&offset=${next}`);
+        if (of !== sel) break;
+        text += part.text; next = part.next;
+      } while (part.text);
+    } catch { /* the next event tries again */ }
+    loading = false;
+    if (again || of !== sel) { again = false; fetchOutput(); }
+  }
+
+  async function act(action) { error = ''; try { await action(); } catch (e) { error = e.text; } }
+  const stop = () => act(() => api('POST', `/runs/${id}/stop`));
+  const retry = (names) => act(async () => { await api('POST', `/runs/${id}/retry`, { hosts: names }); connect(); await refresh(); });
+  const time = (s) => (s.status === 'running' ? duration(now - s.started) : ['ok', 'changed', 'failed'].includes(s.status) ? duration(s.seconds) : '');
+  const retryable = (h) => !live && ['failed', 'interrupted', 'not_started'].includes(h.status);
+
+  async function keys(e) {
+    const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (!move || !e.target.closest?.('.cell')) return;
+    e.preventDefault();
+    const y = shown.findIndex((h) => h.name === sel.host) + move[0], x = run.steps.indexOf(sel.step) + move[1];
+    if (!shown[y] || !run.steps[x]) return;
+    chosen = true; pick(shown[y].name, run.steps[x]);
+    await tick();
+    document.querySelector('.cell[aria-pressed=true]')?.focus();
+  }
+</script>
+
+<svelte:window onkeydown={keys} />
+
+<div class="bar">
+  <p><a href="#/runs">{t('runs')}</a> / <span>{id}</span></p>
+  <button class="btn" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
+  {#if live}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>
+  {:else if failed.length}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
+</div>
+{#if !run}<p class="none" class:error>{error || t('loading')}</p>{:else}
+  <div class="head">
+    <h1>{t('kind_' + meta.kind)}</h1>
+    <div class="facts">
+      <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
+      <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {meta.user}</span>
+      {#if lost}<span class="error">{t('offline')}</span>{/if}
+      {#if error}<span class="error" role="alert">{error}</span>{/if}
+    </div>
+    <div class="tabs">
+      {#each Object.keys(filters) as key}
+        <button aria-pressed={filter === key} onclick={() => (filter = key)}>{t(key)}<span>{hosts.filter(filters[key]).length}</span></button>
+      {/each}
+    </div>
+  </div>
+  <div class="work" class:wide={!host}>
+    <div class="grid">
+      <div class="row cols matrix" style:--n={run.steps.length}><span>{t('hosts')}</span>{#each run.steps as s}<span title={t('long_' + s)}>{t('step_' + s)}</span>{/each}</div>
+      {#each [false, true] as critical}
+        {@const group = shown.filter((h) => h.critical === critical)}
+        {#if group.length && critical}<div class="group">{t('critical')}<span>{t('critical_hint')}</span></div>{/if}
+        {#each group as h (h.name)}
+          <div class="row matrix" style:--n={run.steps.length}>
+            <span>{h.name}</span>
+            {#each run.steps as s}
+              {@const c = h.steps[s]}
+              <button class="cell {c.status}" aria-pressed={sel?.host === h.name && sel.step === s} aria-label="{h.name}, {t('long_' + s)}: {t('s_' + c.status)}"
+                onclick={() => { chosen = true; pick(h.name, s); }}><Icon status={c.status} /><span>{time(c)}</span></button>
+            {/each}
+          </div>
+        {/each}
+      {/each}
+      {#if !shown.length}<p class="none">{t('none_match')}</p>{/if}
+    </div>
+    {#if host && step}
+      <section class="det" aria-label={t('long_' + sel.step)}>
+        <div class="dh">
+          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{t('long_' + sel.step)}<button class="close" onclick={() => (sel = null)}>{t('close')}</button></h2>
+          <p>{host.name}. {t('s_' + step.status)}{time(step) && ', ' + time(step)}</p>
+          {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{step.message}</p>
+          {:else if host.message && step.status === 'waiting'}<p>{host.message}</p>{/if}
+          {#if sel.step === 'restart' && step.data.restarted}
+            <p>{step.data.restarted.length ? t('restarted', step.data.restarted.join(', ')) : step.data.rebooted ? '' : t('nothing_restarted')}</p>
+            {#if step.data.rebooted}<p>{t('rebooted')}</p>{/if}
+            {#if step.data.not_restarted.length}<p>{t('restart_later', step.data.not_restarted.join(', '))}</p>{/if}
+            {#if step.data.reboot_required}<p>{t('reboot_needed')}</p>{/if}
+          {/if}
+          <div class="act" hidden={!retryable(host) && !snapshot && !(packages.length && ['upgrade', 'search'].includes(sel.step))}>
+            {#if retryable(host)}<button class="btn" onclick={() => retry([host.name])}>{t('retry')}</button>{/if}
+            {#if snapshot}<button class="btn red" disabled={saved.busy || saved.is_self} onclick={() => (returning = true)}>{t('go_back')}</button>{/if}
+            {#if packages.length && ['upgrade', 'search'].includes(sel.step)}<button class="btn" onclick={() => (raw = !raw)}>{raw ? t('show_packages') : t('show_output')}</button>{/if}
+          </div>
+        </div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="body" tabindex="0" role="region" aria-label={t('output')}>
+          {#if listed}<p class="sub">{t('packages_n', packages.length)}</p><Packages {packages} />
+          {:else if text}<p class="sub">{t('output')}</p><pre>{text}</pre>
+          {:else if step.status === 'waiting'}<p class="sub">{!live || host.status === 'failed' ? t('not_reached') : host.status === 'running' ? t('waits_step') : host.critical ? t('waits_critical') : t('waits_slot')}</p>
+          {:else if step.status === 'skipped'}<p class="sub">{sel.step === 'rollback' ? t('not_needed') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
+        </div>
+      </section>
+    {/if}
+  </div>
+{/if}
+{#if returning && snapshot}<Rollback host={saved} {snapshot} onclose={() => (returning = false)} />{/if}
+
+<style>
+  .matrix{grid-template-columns:minmax(110px,1.5fr) repeat(var(--n),minmax(0,1fr));align-items:stretch}
+  .matrix>span{align-self:center}
+  .cols>span:not(:first-child){padding-inline-start:8px}
+  .cell{display:flex;align-items:center;gap:7px;padding:0 8px;color:var(--mid);border-radius:5px;margin:2px 0}
+  .cell:hover{background:var(--sel)}
+  .cell[aria-pressed=true]{background:var(--sel);box-shadow:inset 0 0 0 1px var(--low)}
+  .cell.running,.cell.failed{color:var(--ink)}
+  @media(max-width:600px){.matrix{min-height:44px;grid-template-columns:minmax(96px,1.8fr) repeat(var(--n),minmax(0,1fr))}.cell{justify-content:center;padding:0}.cell span{display:none}.cols>span:not(:first-child){padding:0 2px;text-align:center}}
+</style>

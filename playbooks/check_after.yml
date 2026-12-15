@@ -1,0 +1,9 @@
+- name: Check after
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Check after
+      ansible.builtin.include_role:
+        name: update
+        tasks_from: check_after

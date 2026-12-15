@@ -1,0 +1,13 @@
+- name: Search for updates
+  apt_pending:
+    lock_timeout: "{{ update_lock_timeout }}"
+    security_only: "{{ update_security_only }}"
+    exclude: "{{ update_exclude }}"
+  register: update_pending
+
+- name: Report the pending updates
+  ansible.builtin.set_stats:
+    data:
+      packages: "{{ update_pending.packages }}"
+      removals: "{{ update_pending.removals }}"
+      left_out: "{{ update_pending.left_out }}"

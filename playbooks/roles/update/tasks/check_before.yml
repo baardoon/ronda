@@ -1,0 +1,24 @@
+- name: Check that the system is supported
+  ansible.builtin.assert:
+    that: ansible_facts.pkg_mgr == 'apt' and ansible_facts.service_mgr == 'systemd'
+    fail_msg: >-
+      {{ ansible_facts.distribution }} is not supported yet: it needs APT and systemd.
+    quiet: true
+
+- name: Check free space and the package manager
+  apt_ready:
+    min_free_mb: "{{ update_min_free_mb }}"
+    lock_timeout: "{{ update_lock_timeout }}"
+
+- name: Check that the host is healthy
+  health_check:
+    checks: "{{ update_checks }}"
+    retries: 2
+    delay: "{{ update_check_delay }}"
+    timeout: "{{ update_check_timeout }}"
+  register: update_health
+
+- name: Report the units that were already failing
+  ansible.builtin.set_stats:
+    data:
+      failed_units: "{{ update_health.failed_units }}"

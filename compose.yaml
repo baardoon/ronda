@@ -1,0 +1,18 @@
+services:
+  ronda:
+    build: .
+    restart: unless-stopped
+    # Only this machine can open it. To reach it from others, put a reverse
+    # proxy with HTTPS in front and set TRUSTED_PROXIES to its address.
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["data:/data"]
+    # Stopping waits for the hosts being updated, so an upgrade is never cut.
+    stop_grace_period: 1h
+    read_only: true
+    # Private keys are only written here, in memory, while a run needs them.
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

@@ -1,0 +1,9 @@
+- name: Search
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Search
+      ansible.builtin.include_role:
+        name: update
+        tasks_from: search

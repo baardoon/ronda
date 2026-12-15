@@ -1,0 +1,9 @@
+- name: Upgrade
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Upgrade
+      ansible.builtin.include_role:
+        name: update
+        tasks_from: upgrade

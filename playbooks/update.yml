@@ -1,0 +1,9 @@
+# The whole update with plain Ansible:
+#   ansible-playbook -i inventory.yml playbooks/update.yml
+# A host that fails a step does not go on to the next one. Snapshots, critical
+# hosts and the failure limit belong to the application, not to this playbook.
+- import_playbook: check_before.yml
+- import_playbook: search.yml
+- import_playbook: upgrade.yml
+- import_playbook: restart.yml
+- import_playbook: check_after.yml

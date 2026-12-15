@@ -1,0 +1,168 @@
+# Ronda
+
+Updates Linux servers through SSH and checks that they still work. No agents:
+the servers only need SSH and Python.
+
+For each host: check that it is healthy, search for updates, take a snapshot,
+upgrade, restart the services that need it, and check again. A host that fails
+does not affect the others.
+
+> **Status: 0.3.** Debian and Ubuntu are supported. Snapshots need Proxmox VE, and
+> that integration has only been tested against a simulated server so far. Nothing
+> runs on a schedule yet.
+
+## Install
+
+Needs Docker with Compose.
+
+1. Start it, from a copy of this repository:
+
+   ```sh
+   docker compose up -d --build
+   ```
+
+2. Get the code to create your user. It is only shown here:
+
+   ```sh
+   docker compose logs | grep -i code
+   ```
+
+3. Open <http://127.0.0.1:8080>, enter the code and add a host. The page gives
+   you the command that authorises its SSH key on the server.
+
+Only the machine where it runs can open it. From your computer, use a tunnel
+(`ssh -L 8080:127.0.0.1:8080 SERVER`), or put a reverse proxy with HTTPS in front and
+set `TRUSTED_PROXIES` to the address of the proxy. Do not expose it to the
+Internet: see [SECURITY.md](SECURITY.md).
+
+| Variable | Meaning |
+|---|---|
+| `TRUSTED_PROXIES` | Addresses of the reverse proxy, separated by commas |
+| `KEY_FILE` | Master key that encrypts the SSH keys. Default: `/data/master.key` |
+| `PORT` | Port inside the container. Default: 8080 |
+
+**Forgotten password:** `docker compose exec ronda ronda reset-password USER`
+
+**Backup:** stop it and copy the whole `data` volume. Without the master key, the
+saved SSH keys cannot be recovered.
+
+## Going back
+
+With the platform of your servers connected in **Integrations**, a snapshot is taken
+before each update, and you can return to it from the web. It is optional: see
+[Proxmox VE](docs/proxmox.md).
+
+**Policies** say what is updated, whether the snapshot is required, when to reboot
+and whether a failed update goes back on its own. That last one is off by default,
+because going back also loses the data written since the snapshot.
+
+## Use it from the terminal
+
+The same engine, without the web, for any Ansible inventory. Needs Python 3.13
+or later and an SSH client.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -c backend/constraints.txt -e backend
+```
+
+Hosts come from any Ansible inventory:
+
+```yaml
+all:
+  vars:
+    ansible_user: ops          # root, or a user with sudo
+  hosts:
+    web1:
+      ansible_host: 192.0.2.10
+      update_checks:
+        - {type: service, name: nginx}
+        - {type: http, url: "http://127.0.0.1/"}
+    dns1:
+      ansible_host: 192.0.2.11
+      update_critical: true
+      update_checks:
+        - {type: tcp, port: 53}
+```
+
+```sh
+.venv/bin/ronda run -i inventory.yml          # add -l web1 for only some hosts
+.venv/bin/ronda show                          # the last run
+.venv/bin/ronda retry RUN                     # go on from the step that failed
+.venv/bin/ronda rollback RUN HOST             # back to the snapshot; asks first
+```
+
+Host keys must already be in `known_hosts`: unknown ones are rejected. Private
+keys with a passphrase need `ssh-agent`.
+
+Ctrl+C, or closing the terminal, finishes the hosts in progress and starts no more. An upgrade is never
+cut in half.
+
+### Host settings
+
+Set them in the inventory, for a host or a group. Defaults are in
+[`playbooks/roles/update/defaults/main.yml`](playbooks/roles/update/defaults/main.yml).
+
+| Variable | Meaning |
+|---|---|
+| `update_checks` | How to know that the host works: `service`, `tcp`, `http` or `container`. **Without checks, only SSH and APT are verified** |
+| `update_security_only` | Only packages from a security repository |
+| `update_exclude` | Packages left as they are. Accepts wildcards |
+| `update_reboot` | `never` (only says it) or `needed` |
+| `update_snapshot` | `available`, `always` (no update without it) or `never` |
+| `update_snapshot_ref` | How the platform calls the host. Default: its name |
+| `update_auto_rollback` | Go back if the update fails. **Undoes data too.** Default: no |
+| `update_critical` | Goes at the end, one at a time, in inventory order |
+| `update_self` | The machine running this tool, or its hypervisor: never updated |
+| `update_min_free_mb` | Free space required, per path |
+| `update_restart_services` | Always restarted after an upgrade |
+| `update_restart_exclude` | Never restarted, only reported |
+
+### Run settings
+
+In a YAML file, passed with `--config`:
+
+```yaml
+inventory: inventory.yml
+data_dir: data
+parallel: 3                   # hosts at a time
+max_consecutive_failures: 3   # 0: never stop
+step_timeout: 3600            # seconds
+snapshot_provider: none
+snapshot_required: true       # do not update a host whose snapshot failed
+```
+
+### Without this tool
+
+```sh
+ansible-playbook -i inventory.yml playbooks/update.yml
+```
+
+## Known limits
+
+- Snapshots only with Proxmox VE. Other platforms can be added in
+  `backend/app/integrations`, with the interface of `backend/app/snapshots.py`.
+- "Only security" looks at the repository of the newest version: if an ordinary
+  update replaced a security one, it is left out.
+- The history of runs is never deleted on its own.
+- Passwords written in the inventory are hidden in the output. Values that
+  Ansible resolves later (Vault, lookups) are not recognised: use `no_log`.
+
+## Develop
+
+`tests/lab` starts four servers in containers, without privileged mode. One of
+them fails on purpose. Needs a recent Docker (tested with 29) and cgroup v2.
+
+```sh
+.venv/bin/pip install -c backend/constraints.txt -e 'backend[dev]'
+.venv/bin/pytest tests/unit          # seconds
+.venv/bin/pytest tests/integration   # minutes: real updates in the lab
+tests/lab/lab up                     # or use the lab by hand
+```
+
+The interface is in `frontend` (Svelte). With Node 24: `npm ci`, then `npm run
+dev` with `ronda serve` running, or `npm run build` to let `ronda serve` show it.
+
+## License
+
+[MIT](LICENSE)

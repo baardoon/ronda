@@ -1,0 +1,48 @@
+# Every setting can be overridden in the inventory, per host or per group.
+
+# How to know that a host is healthy. The checks run on the host itself.
+#   - {type: service, name: nginx}
+#   - {type: tcp, port: 5432}                  optional: host
+#   - {type: http, url: "http://127.0.0.1/"}   optional: status, contains, validate_certs
+#   - {type: container, name: web}             Docker or Podman
+# Besides, no systemd unit may start failing because of the update.
+update_checks: []
+update_check_retries: 5
+update_check_delay: 5
+update_check_timeout: 10
+
+# Free space required before touching anything, in MB.
+update_min_free_mb: {/: 500, /boot: 100}
+
+# Seconds to wait for another package manager to finish.
+update_lock_timeout: 60
+
+# Only packages from a security repository.
+update_security_only: false
+
+# Packages left as they are. Accepts wildcards: linux-image-*
+update_exclude: []
+
+# Reboot the host when the update needs it: never | needed
+update_reboot: never
+update_reboot_timeout: 600
+
+# Services always restarted after an update, for software whose need to restart
+# cannot be detected (interpreted code, mostly).
+update_restart_services: []
+
+# Services never restarted: doing so drops sessions, the network or other
+# workloads. They are reported instead.
+update_restart_exclude:
+  - dbus*
+  - systemd-logind
+  - user@*
+  - "*getty@*"
+  - NetworkManager
+  - wpa_supplicant
+  - docker
+  - containerd
+  - libvirtd
+  - gdm*
+  - lightdm
+  - sddm

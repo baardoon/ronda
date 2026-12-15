@@ -1,0 +1,9 @@
+*
+!backend
+!frontend
+!playbooks
+!LICENSE
+**/node_modules
+**/__pycache__
+**/*.egg-info
+frontend/dist

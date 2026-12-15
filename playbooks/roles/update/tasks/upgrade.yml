@@ -1,0 +1,27 @@
+- name: Upgrade packages
+  environment:
+    LC_ALL: C
+    DEBIAN_FRONTEND: noninteractive
+    APT_LISTCHANGES_FRONTEND: none
+    # Services are restarted in the next step, not by hooks.
+    NEEDRESTART_SUSPEND: "1"
+  block:
+    - name: Finish any interrupted installation
+      ansible.builtin.command: dpkg --force-confdef --force-confold --configure -a
+      register: update_dpkg
+      changed_when: update_dpkg.stdout != ''
+
+    - name: Work out what to install
+      apt_pending:
+        refresh: false
+        lock_timeout: "{{ update_lock_timeout }}"
+        security_only: "{{ update_security_only }}"
+        exclude: "{{ update_exclude }}"
+      register: update_plan
+
+    - name: Upgrade packages, keeping the existing configuration
+      ansible.builtin.command:
+        argv: >-
+          {{ ['apt-get', '-y', '-q', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold',
+              '-o', 'DPkg::Lock::Timeout=' ~ (update_lock_timeout | int)] + update_plan.arguments }}
+      when: (update_plan.packages + update_plan.removals) | length > 0
