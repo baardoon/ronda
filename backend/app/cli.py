@@ -59,6 +59,9 @@ def parser():
     reset = commands.add_parser("reset-password", help="set a new password for a user of the web interface")
     reset.add_argument("-d", "--data-dir", default=os.environ.get("DATA_DIR", "data"))
     reset.add_argument("user")
+    factor = commands.add_parser("reset-second-factor", help="let a user in without the code, if the phone is lost")
+    factor.add_argument("-d", "--data-dir", default=os.environ.get("DATA_DIR", "data"))
+    factor.add_argument("user")
     commands.add_parser("runs", parents=[common], help="list runs")
     return top
 
@@ -176,8 +179,7 @@ def command_serve(args):
     return 0
 
 
-def command_reset_password(args):
-    from . import auth
+def user_of(args):
     from .db import Database
     path = Path(args.data_dir) / "app.db"
     if not path.exists():
@@ -186,6 +188,20 @@ def command_reset_password(args):
     user = db.one("SELECT * FROM users WHERE name = ?", args.user)
     if not user:
         raise UserError(f"There is no user called {args.user}.")
+    return db, user
+
+
+def command_reset_second_factor(args):
+    db, user = user_of(args)
+    db.update("users", user["id"], totp=None, recovery="[]")
+    db.audit(user["name"], "second_factor_reset")
+    print("Removed. The password is enough to sign in until it is set up again.")
+    return 0
+
+
+def command_reset_password(args):
+    from . import auth
+    db, user = user_of(args)
     password = getpass.getpass("New password: ")
     if len(password) < auth.MIN_PASSWORD:
         raise UserError(f"Use {auth.MIN_PASSWORD} characters or more.")

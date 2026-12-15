@@ -9,8 +9,8 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from helpers import FakeSteps
 
+from app import auth, fleet, vault
 from app import db as database
-from app import fleet, vault
 from app.errors import UserError
 from app.manager import ROWS
 from app.web import create_app, private
@@ -361,3 +361,56 @@ def test_a_failed_backup_stops_the_update(web):
     assert hosts["web1"]["status"] == "failed" and hosts["web1"]["steps"]["upgrade"]["status"] == "waiting"
     assert hosts["web2"]["status"] == "changed" and hosts["web2"]["steps"]["backup"]["status"] == "skipped"
     assert client.post("/api/hosts", json=host(client, "web3", backup="a\nb")).status_code == 422
+
+
+def test_second_factor(web, capsys):
+    client = web()
+    sign_up(client)
+    now = [time.time()]
+    auth_time = auth.time
+    auth.time = type("Clock", (), {"time": staticmethod(lambda: now[0]), "monotonic": staticmethod(time.monotonic)})
+    try:
+        assert client.post("/api/second-factor/start", json={"password": "wrong"}).status_code == 403
+        made = client.post("/api/second-factor/start", json={"password": PASSWORD}).json()
+        code = lambda: auth.totp(made["secret"], int(now[0] // 30))  # noqa: E731
+        assert made["image"].startswith("data:image/svg+xml")
+        assert client.post("/api/second-factor", json={"code": "000000"}).status_code == 403
+        assert not client.get("/api/session").json()["second_factor"]
+        recovery = client.post("/api/second-factor", json={"code": code()}).json()["recovery"]
+        assert len(set(recovery)) == 8 and client.get("/api/session").json()["second_factor"]
+
+        login = lambda **more: client.post("/api/login", json={"name": "admin", "password": PASSWORD, **more})  # noqa: E731
+        assert login().json()["code"] == "code_required"
+        assert client.post("/api/login", json={"name": "admin", "password": "x", "code": code()}).json()["code"] == "wrong_login"
+        assert login(code=code()).json()["code"] == "wrong_code"   # already used to set it up
+        now[0] += 60
+        good = code()
+        assert login(code=good).status_code == 200 and login(code=good).status_code == 403
+        assert login(code=recovery[0].upper()).status_code == 200 and login(code=recovery[0]).status_code == 403
+        assert client.get("/api/session").json()["recovery_left"] == 7
+        for _ in range(10):
+            login(code="000000")
+        assert login(code=recovery[1]).status_code == 429
+        everything = client.app.state.db.path.read_bytes() + client.app.state.db.path.with_name("app.db-wal").read_bytes()
+        assert made["secret"].encode() not in everything and recovery[1].encode() not in everything
+        from app.cli import main
+        assert main(["reset-second-factor", "-d", str(client.app.state.manager.data_dir), "admin"]) == 0
+        assert login().status_code == 200
+    finally:
+        auth.time = auth_time
+
+
+def test_codes_of_the_standard():
+    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"   # RFC 6238, appendix B
+    assert [auth.totp(secret, t // 30) for t in (59, 1111111109, 20000000000)] == ["287082", "081804", "353130"]
+
+
+def test_a_stranger_cannot_fill_the_memory(client):
+    big = b'{"name": "' + b"a" * 2_000_000 + b'"}'
+    assert client.post("/api/login", content=big, headers={"Content-Type": "application/json"}).status_code == 413
+    attempts = auth.Attempts(2)
+    attempts.failed("owner")
+    attempts.failed("owner")
+    for number in range(9_000):
+        attempts.failed(number)
+    assert attempts.blocked("owner") and len(attempts.failures) <= 10_001

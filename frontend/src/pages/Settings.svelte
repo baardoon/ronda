@@ -1,6 +1,7 @@
 <script>
   import { api, app, getClock, setClock, setTheme, t, theme, when, who, languages } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
+  import SecondFactor from '../lib/SecondFactor.svelte';
   import Notifications from '../lib/Notifications.svelte';
   let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
   let current = $state(''), password = $state('');
@@ -47,6 +48,7 @@
       <label><span>{t('new_password')}</span><input type="password" required minlength="10" autocomplete="new-password" bind:value={password}><span class="hint">{t('password_hint')}</span></label>
       <div class="buttons"><button class="btn">{t('save')}</button>{@render message('password')}</div>
     </form></section>
+    <section><SecondFactor /></section>
     <section>
       <h2>{t('activity')}</h2>
       <div>{#each audit as entry (entry.id)}<p class="entry"><span class="low">{when(entry.time)}</span><span>{texts['a_' + entry.action] ? t('a_' + entry.action) : entry.action}</span><span class="mid">{who(entry.user)}{entry.target && ', ' + entry.target}</span></p>{/each}</div>

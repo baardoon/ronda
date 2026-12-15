@@ -88,7 +88,16 @@ MIGRATIONS = [
     ALTER TABLE schedules ADD COLUMN playbook TEXT NOT NULL DEFAULT '';
     ALTER TABLE schedules ADD COLUMN snapshot INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    ALTER TABLE users ADD COLUMN totp BLOB;
+    ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN recovery TEXT NOT NULL DEFAULT '[]';
+    """,
 ]
+
+
+KEPT = 2             # copies from before a change of version
+AUDITED = 20_000     # entries: anyone can fail to sign in
 
 
 class Database:
@@ -110,6 +119,9 @@ class Database:
         if 0 < version < len(MIGRATIONS):
             copy = self.path.with_name(f"{self.path.name}.v{version}-{int(time.time())}.bak")
             copy.touch(mode=0o600)
+            # They keep what was deleted since, so only the last ones stay.
+            for old in sorted(self.path.parent.glob(f"{self.path.name}.v*.bak"), key=lambda p: p.stat().st_mtime)[:-KEPT]:
+                old.unlink()
             with contextlib.closing(sqlite3.connect(copy)) as backup:
                 self.connection.backup(backup)
         for number, script in enumerate(MIGRATIONS[version:], version + 1):
@@ -146,7 +158,8 @@ class Database:
         return self.run(f"UPDATE {table} SET {assigned} WHERE id = ?", *values.values(), row_id).rowcount
 
     def audit(self, user, action, target=""):
-        self.insert("audit", time=time.time(), user=user, action=action, target=target)
+        number = self.insert("audit", time=time.time(), user=user, action=action, target=target)
+        self.run("DELETE FROM audit WHERE id <= ?", number - AUDITED)
 
     def close(self):
         self.connection.close()

@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import available_timezones
 
-from fastapi import APIRouter, Cookie, Depends, FastAPI, Request, Response
+import segno
+from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,6 +42,10 @@ HEADERS = {
 
 
 COLUMN = re.compile(r"^c[0-9]{1,5}$")   # of a playbook
+
+
+class TooBig(HTTPException):
+    """Of this kind because the others become a 400 while the body is read."""
 
 
 class Problem(Exception):
@@ -79,6 +84,15 @@ class Setup(Body):
 class Login(Body):
     name: str = Field(max_length=64)
     password: str = Field(max_length=256)
+    code: str = Field("", max_length=20)
+
+
+class PasswordOnly(Body):
+    password: str = Field(max_length=256)
+
+
+class Code(Body):
+    code: str = Field(max_length=20)
 
 
 class NewPassword(Body):
@@ -249,7 +263,8 @@ async def session_info(request: Request, session: Annotated[str | None, Cookie()
     user = app.sessions.user(session)
     info = {"project": PROJECT, "setup": app.setup is not None, "user": None}
     if user:
-        info.update(user=user["name"], language=user["language"], version=version(PROJECT))
+        info.update(user=user["name"], language=user["language"], version=version(PROJECT),
+                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])))
     return info
 
 
@@ -268,13 +283,35 @@ async def setup(body: Setup, request: Request, response: Response):
     if not app.setup.matches(body.code):
         app.attempts.failed("setup")
         raise Problem(403, "wrong_code")
-    hashed = await asyncio.to_thread(auth.hasher.hash, body.password)
+    hashed = await auth.slow(auth.hasher.hash, body.password)
     if not app.setup:  # two at once
         raise Problem(409, "already_set_up")
     app.setup = None
     user_id = app.db.insert("users", name=body.name, password=hashed, language=body.language, created=time.time())
     app.db.audit(body.name, "setup")
     open_session(request, response, user_id)
+
+
+def second_factor(app, user, code):
+    """Asked only after the password, so what it says does not help a stranger."""
+    code = code.strip().replace(" ", "")
+    if app.attempts_code.blocked(user["id"]):
+        raise Problem(429, "too_many_attempts")
+    if not code:
+        raise Problem(403, "code_required")
+    # Read again: another request may have used the same code meanwhile.
+    user = app.db.one("SELECT * FROM users WHERE id = ?", user["id"])
+    step = auth.check_totp(app.vault.decrypt(user["totp"]), code, user["totp_last"])
+    if step:
+        app.db.update("users", user["id"], totp_last=step)
+        return
+    left = auth.use_recovery_code(user["recovery"], code)
+    if left is None:
+        app.attempts_code.failed(user["id"])
+        app.db.audit(user["name"], "code_failed")
+        raise Problem(403, "wrong_code")
+    app.db.update("users", user["id"], recovery=left)
+    app.db.audit(user["name"], "recovery_code_used")
 
 
 @public.post("/login")
@@ -286,11 +323,13 @@ async def login(body: Login, request: Request, response: Response):
     if any(limit.blocked(key) for limit, key in keys):
         raise Problem(429, "too_many_attempts")
     user = app.db.one("SELECT * FROM users WHERE name = ?", body.name)
-    if not await asyncio.to_thread(auth.check_password, user and user["password"], body.password):
+    if not await auth.slow(auth.check_password, user and user["password"], body.password):
         for limit, key in keys:
             limit.failed(key)
         app.db.audit(body.name if user else "?", "login_failed", client(request))
         raise Problem(403, "wrong_login")
+    if user["totp"]:
+        second_factor(app, user, body.code)
     app.db.audit(user["name"], "login", client(request))
     open_session(request, response, user["id"])
 
@@ -303,17 +342,60 @@ async def logout(request: Request, response: Response, session: Annotated[str | 
 
 @private.put("/password")
 async def change_password(body: NewPassword, user: User, request: Request, response: Response):
-    app, key = request.app.state, ("password", user["id"])
-    if app.attempts.blocked(key):
-        raise Problem(429, "too_many_attempts")
-    if not await asyncio.to_thread(auth.check_password, user["password"], body.current):
-        app.attempts.failed(key)
-        raise Problem(403, "wrong_password")
-    hashed = await asyncio.to_thread(auth.hasher.hash, body.password)
+    app = request.app.state
+    await confirm_password(app, user, body.current)
+    hashed = await auth.slow(auth.hasher.hash, body.password)
     app.db.update("users", user["id"], password=hashed)
     app.sessions.close_all(user["id"])
     app.db.audit(user["name"], "password_changed")
     open_session(request, response, user["id"])
+
+
+async def confirm_password(app, user, password):
+    key = ("password", user["id"])
+    if app.attempts.blocked(key):
+        raise Problem(429, "too_many_attempts")
+    if not await auth.slow(auth.check_password, user["password"], password):
+        app.attempts.failed(key)
+        raise Problem(403, "wrong_password")
+
+
+@private.post("/second-factor/start")
+async def start_second_factor(body: PasswordOnly, user: User, request: Request):
+    app = request.app.state
+    await confirm_password(app, user, body.password)
+    if user["totp"]:
+        raise Problem(409, "already_set_up")
+    app.new_factors[user["id"]] = secret = auth.new_secret()
+    name = PROJECT[0].upper() + PROJECT[1:]
+    return {"secret": secret, "image": segno.make(auth.totp_uri(name, user["name"], secret), error="m").svg_data_uri(scale=5, border=3, light="#fff")}
+
+
+@private.post("/second-factor")
+async def set_second_factor(body: Code, user: User, request: Request, response: Response):
+    """Only once the phone gives a good code: nobody is left outside by a bad scan."""
+    app = request.app.state
+    secret = app.new_factors.get(user["id"])
+    step = secret and auth.check_totp(secret, body.code.replace(" ", ""))
+    if not step:
+        raise Problem(403, "wrong_code")
+    del app.new_factors[user["id"]]
+    codes, saved = auth.recovery_codes()
+    app.db.update("users", user["id"], totp=app.vault.encrypt(secret), totp_last=step, recovery=saved)
+    app.sessions.close_all(user["id"])   # those opened with the password alone
+    app.db.audit(user["name"], "second_factor_on")
+    open_session(request, response, user["id"])
+    return {"recovery": codes}
+
+
+@private.post("/second-factor/remove")
+async def remove_second_factor(body: Login, user: User, request: Request):
+    app = request.app.state
+    await confirm_password(app, user, body.password)
+    if user["totp"]:
+        second_factor(app, user, body.code)
+        app.db.update("users", user["id"], totp=None, recovery="[]")
+        app.db.audit(user["name"], "second_factor_off")
 
 
 @private.put("/profile")
@@ -932,6 +1014,9 @@ async def get_audit(request: Request):
     return request.app.state.db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
 
 
+MAX_BODY = 1_000_000
+
+
 class Guard:
     """Security headers, and a header that a page of another site cannot send."""
 
@@ -944,6 +1029,16 @@ class Guard:
         headers = dict(scope["headers"])
         if scope["method"] not in ("GET", "HEAD") and headers.get(b"x-requested-with") != b"app":
             return await JSONResponse({"code": "forbidden"}, 403)(scope, receive, send)
+        received = 0
+
+        async def receive_some():
+            """Before knowing who it is, nobody can fill the memory."""
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > MAX_BODY:
+                raise TooBig(413)
+            return message
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -952,7 +1047,7 @@ class Guard:
                     extra["Cache-Control"] = "no-store"
                 message["headers"] = [*message["headers"], *((k.lower().encode(), v.encode()) for k, v in extra.items())]
             await send(message)
-        await self.app(scope, receive, send_with_headers)
+        await self.app(scope, receive_some, send_with_headers)
 
 
 def problem(status, code, message="", **more):
@@ -964,6 +1059,7 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     db = Database(data_dir / "app.db")
     empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "channels",
                                                                "repositories"))
+    empty = empty and not db.one("SELECT 1 FROM users WHERE totp IS NOT NULL")
     secrets = vault.Vault(key_file or data_dir / "master.key", may_create=empty)
 
     @contextlib.asynccontextmanager
@@ -984,6 +1080,7 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     app.state.db, app.state.vault = db, secrets
     app.state.sessions = auth.Sessions(db)
     app.state.attempts, app.state.attempts_wide = auth.Attempts(5), auth.Attempts(50)
+    app.state.attempts_code, app.state.new_factors = auth.Attempts(10, 3600), {}
     app.state.setup = None if db.one("SELECT 1 FROM users") else auth.SetupCode()
     app.state.manager = manager = Manager(db, secrets, data_dir, run_step)
     app.state.notifier = manager.notifier = notify.Notifier(db, secrets, PROJECT, manager.tasks)
@@ -995,6 +1092,10 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     @app.exception_handler(Problem)
     async def on_problem(request, error):
         return problem(error.status, error.code, error.message, **error.more)
+
+    @app.exception_handler(TooBig)
+    async def on_too_big(request, error):
+        return problem(413, "too_big")
 
     @app.exception_handler(InUse)
     async def on_in_use(request, error):

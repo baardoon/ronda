@@ -1,8 +1,13 @@
-"""Users, sessions and the limit of attempts."""
+"""Users, sessions, the second factor and the limit of attempts."""
+import asyncio
+import base64
 import hashlib
 import hmac
+import json
 import secrets
+import struct
 import time
+from urllib.parse import quote
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -21,6 +26,15 @@ def check_password(stored, password):
         return hasher.verify(stored or NOBODY, password) and stored is not None
     except (VerificationError, InvalidHashError):
         return False
+
+
+# Each check takes 64 MB of memory on purpose: many at once must wait, not add up.
+_checking = asyncio.Semaphore(2)
+
+
+async def slow(function, *args):
+    async with _checking:
+        return await asyncio.to_thread(function, *args)
 
 
 def _digest(token):
@@ -70,9 +84,52 @@ class Attempts:
         return len(recent) >= self.limit
 
     def failed(self, key):
-        if len(self.failures) > 10_000:  # somebody is inventing names
-            self.failures.clear()
+        if len(self.failures) > 10_000:  # somebody is inventing names: forget what no longer counts, then the oldest
+            for old in list(self.failures):
+                self.blocked(old)
+            while len(self.failures) > 10_000:
+                del self.failures[next(iter(self.failures))]
         self.failures.setdefault(key, []).append(time.monotonic())
+
+
+# The second factor: codes of an application of the phone (TOTP, RFC 6238).
+
+STEP = 30
+
+
+def new_secret():
+    return base64.b32encode(secrets.token_bytes(20)).decode()
+
+
+def totp(secret, step):
+    digest = hmac.digest(base64.b32decode(secret), struct.pack(">Q", step), "sha1")
+    start = digest[-1] & 15
+    return f"{(int.from_bytes(digest[start:start + 4]) & 0x7FFFFFFF) % 1_000_000:06}"
+
+
+def check_totp(secret, code, last=0, now=None):
+    """The step of the code, or None. A clock half a minute off is fine; using a code twice is not."""
+    current, found = int((now or time.time()) // STEP), None
+    for step in (current - 1, current, current + 1):
+        if hmac.compare_digest(totp(secret, step).encode(), code.encode()) and step > last:
+            found = step
+    return found
+
+
+def totp_uri(project, user, secret):
+    return f"otpauth://totp/{quote(f'{project}:{user}')}?secret={secret}&issuer={quote(project)}"
+
+
+def recovery_codes():
+    """For the day the phone is lost. Each works once; only their hashes are kept."""
+    codes = [f"{secrets.token_hex(3)}-{secrets.token_hex(3)}" for _ in range(8)]
+    return codes, json.dumps([_digest(code) for code in codes])
+
+
+def use_recovery_code(saved, code):
+    """The codes left, or None if it is not one of them."""
+    codes, used = json.loads(saved), _digest(code.strip().lower())
+    return json.dumps([c for c in codes if c != used]) if used in codes else None
 
 
 class SetupCode:

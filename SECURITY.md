@@ -8,6 +8,9 @@ controls it controls them all. Keep it in a private network or behind a VPN.
 - No default password. The first user needs a code that is only in the log.
 - Passwords are hashed with Argon2, attempts are limited, and sessions expire
   after a day without use.
+- An optional second factor (TOTP), with recovery codes that work once. A code cannot be
+  used twice. If both are lost: `docker compose exec ronda ronda reset-second-factor USER`.
+- Requests have a maximum size, and checking passwords is limited, also for strangers.
 - SSH private keys and sudo passwords are encrypted in the database and never
   sent to the browser. While a run needs them they are written to `/tmp`, which
   is in memory with the Compose file of this project.
@@ -21,8 +24,8 @@ controls it controls them all. Keep it in a private network or behind a VPN.
   the host now points to another machine.
 - A saved sudo password or token is not sent to another address without
   typing it again.
-- What people type is never evaluated as an Ansible template, and there is no way
-  to run arbitrary commands.
+- What people type is never evaluated as an Ansible template, and the only commands are
+  the backup command of each host and the playbooks a person approved.
 - Saved passwords are hidden in the output of Ansible.
 - The container has no root user, no capabilities, a read-only file system and
   no access to the Docker socket. There is no telemetry.
@@ -32,7 +35,10 @@ controls it controls them all. Keep it in a private network or behind a VPN.
 - The master key is in the data volume by default. Encryption protects a copy of
   the database, not a copy of the whole volume: use `KEY_FILE` to keep the key
   apart. Nothing protects the keys from someone who controls the container.
-- There is one kind of user, with every permission, and no second factor yet.
+- There is one kind of user, with every permission.
+- A playbook of yours runs inside the application, so it can read the master key and the
+  saved keys. That is why a version only runs after a person has seen and approved it.
+  What it downloads from Ansible Galaxy is kept with that version, but not shown.
 - It speaks HTTP. Use a reverse proxy with HTTPS to open it from other machines.
 
 ## Reporting a problem

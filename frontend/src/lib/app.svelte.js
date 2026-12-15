@@ -5,7 +5,7 @@ import { texts } from './i18n.js';
 export const languages = { en: 'English', es: 'Español', fr: 'Français' };
 const browser = Object.keys(languages).find((code) => navigator.language?.startsWith(code)) ?? 'en';
 export const app = $state({
-  project: '', user: null, setup: false, ready: false, version: '', language: browser,
+  project: '', user: null, setup: false, ready: false, version: '', language: browser, second_factor: false, recovery_left: 0,
   path: location.hash.slice(1) || '/hosts', hosts: null, runs: [],
 });
 
