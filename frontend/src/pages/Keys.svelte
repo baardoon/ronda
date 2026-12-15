@@ -32,7 +32,7 @@
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
   {#if keys && !keys.length && !adding}<p class="none">{t('no_keys')}</p>{/if}
   {#each keys ?? [] as key (key.id)}
-    <div class="row">
+    <div class="row item">
       <button aria-expanded={open === key.id} onclick={() => (open = open === key.id ? null : key.id)}>{key.name}</button>
       <span class="mid">{t('used_by', key.hosts)}</span>
       <button class="btn red" disabled={key.hosts > 0} onclick={() => (deleting = key)}>{t('delete')}</button>

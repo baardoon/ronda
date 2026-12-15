@@ -111,7 +111,7 @@ def test_an_hour_that_does_not_exist_or_happens_twice():
 
 def test_it_starts_on_its_own(client):  # noqa: F811
     add(client, "web1", tags=["lab"]), add(client, "web2"), add(client, "me", tags=["lab"], is_self=True)
-    schedule(client, target="tag", tag="lab")
+    schedule(client, target="tag", tag="lab", kind="update")
     saved = due(client)
     run = finish(client, saved["run_id"])
     assert [h["name"] for h in run["hosts"]] == ["web1"] and run["user"] == "schedule:Nightly"
@@ -119,6 +119,13 @@ def test_it_starts_on_its_own(client):  # noqa: F811
     runs = len(client.get("/api/runs").json())
     client.portal.call(tick, client)
     assert len(client.get("/api/runs").json()) == runs, "only once"
+
+
+def test_the_one_running_this_is_searched(client):  # noqa: F811
+    add(client, "web3", address="192.0.2.3"), add(client, "me", is_self=True)
+    schedule(client, kind="search")
+    run = finish(client, due(client)["run_id"])
+    assert {h["name"]: h["status"] for h in run["hosts"]} == {"me": "ok", "web3": "ok"}
 
 
 def test_too_late_is_not_started(client, receiver):  # noqa: F811

@@ -10,7 +10,7 @@
   const here = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const zones = $derived([...new Set([here, form?.timezone ?? here, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])]);
   const tags = $derived([...new Set((app.hosts ?? []).flatMap((h) => h.tags))].sort());
-  const hosts = $derived((app.hosts ?? []).filter((h) => !h.is_self));
+  const hosts = $derived((app.hosts ?? []).filter((h) => !h.is_self || form?.kind === 'search'));
   // 1 January 2024 was a Monday, which is day 0.
   const day = (d, weekday = 'short') => new Date(Date.UTC(2024, 0, 1 + d)).toLocaleDateString(app.language, { weekday, timeZone: 'UTC' });
   const fields = ({ name, enabled, kind, days, time, timezone, target, tag, hosts, repository_id, playbook, snapshot }) => ({ name, enabled, kind, days, time, timezone, target, tag, hosts, repository_id, playbook, snapshot });
@@ -51,7 +51,7 @@
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
   {#if schedules && !schedules.length && !form}<p class="none">{t('no_schedules')}</p>{/if}
   {#each schedules ?? [] as s (s.id)}
-    <div class="row">
+    <div class="row item">
       <button onclick={() => edit(s)}>{s.name}</button>
       <span class="mid" title={times(s)}>{s.playbook || t('kind_' + s.kind)}, {times(s)}</span>
       <span class="mid">{t('used_by', s.count)}</span>
@@ -72,5 +72,4 @@
   .last{grid-column:1/-1;margin:0;padding:0 0 8px}.last:empty{display:none}.last a{text-decoration:underline}
   .pad{padding:16px 18px;border-bottom:1px solid var(--line);max-width:none}.pad>*{max-width:560px}
   fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 14px}legend{padding:0 0 6px;color:var(--mid)}
-  @media(max-width:700px){.row{grid-template-columns:minmax(0,1fr) auto}.row span{display:none}}
 </style>

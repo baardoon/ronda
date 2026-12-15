@@ -22,7 +22,7 @@ from starlette.requests import HTTPConnection
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import AfterValidator, Base64Bytes, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, fleet, notify, repositories, vault
+from . import auth, fleet, notify, passkeys, repositories, vault
 from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
@@ -99,6 +99,27 @@ class PasswordOnly(Body):
 
 class Code(Body):
     code: str = Field(max_length=20)
+
+
+class PasswordAndCode(PasswordOnly):
+    code: str = Field("", max_length=20)
+
+
+Encoded = Annotated[str, Field(max_length=8192)]
+
+
+class NewPasskey(Body):
+    name: Text
+    client_data: Encoded
+    device_data: Encoded
+    public: Encoded
+
+
+class PasskeyLogin(Body):
+    id: Encoded
+    client_data: Encoded
+    device_data: Encoded
+    signature: Encoded
 
 
 class NewPassword(Body):
@@ -300,11 +321,21 @@ def client(request):
 async def session_info(request: Request, session: Annotated[str | None, Cookie()] = None):
     app = request.app.state
     user = app.sessions.user(session)
-    info = {"project": PROJECT, "setup": app.setup is not None, "user": None}
+    info = {"project": PROJECT, "setup": app.setup is not None, "user": None,
+            "passkeys": bool(app.db.one("SELECT 1 FROM passkeys"))}
     if user:
         info.update(user=user["name"], language=user["language"], version=version(PROJECT),
                     second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer())
     return info
+
+
+@public.get("/manifest")
+async def manifest():
+    """So that a phone can keep it among its applications."""
+    return {"name": PROJECT[0].upper() + PROJECT[1:], "start_url": "/", "display": "standalone",
+            "background_color": "#101011", "theme_color": "#101011",
+            "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                      {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
 
 
 @public.get("/phrases")
@@ -435,6 +466,79 @@ async def remove_second_factor(body: Login, user: User, request: Request):
         second_factor(app, user, body.code)
         app.db.update("users", user["id"], totp=None, recovery="[]")
         app.db.audit(user["name"], "second_factor_off")
+
+
+# Passkeys: instead of the password and the second factor, because the device asks who you are.
+
+def site_name(request):
+    return request.headers.get("host", "").rsplit(":", 1)[0].lower()
+
+
+@public.post("/passkeys/challenge")
+async def passkey_challenge(request: Request):
+    return {"challenge": request.app.state.challenges.new("login")}
+
+
+@public.post("/passkeys/login")
+async def passkey_login(body: PasskeyLogin, request: Request, response: Response):
+    app, key = request.app.state, ("passkey", client(request))
+    if app.attempts.blocked(key):
+        raise Problem(429, "too_many_attempts")
+    saved = app.db.one("SELECT passkeys.*, users.name AS user FROM passkeys JOIN users ON users.id = user_id"
+                       " WHERE credential = ?", body.id)
+    try:
+        if not saved:
+            raise passkeys.Rejected("unknown")
+        counter = passkeys.verify(app.challenges, "login", saved, *map(
+            passkeys.decode, (body.client_data, body.device_data, body.signature)))
+    except passkeys.Rejected as reason:
+        app.attempts.failed(key)
+        app.db.audit(saved["user"] if saved else "?", "login_failed", f"{client(request)}, passkey: {reason}")
+        raise Problem(403, "wrong_passkey") from None
+    app.db.update("passkeys", saved["id"], counter=counter, used=time.time())
+    app.db.audit(saved["user"], "login_passkey", f"{client(request)}, {saved['name']}")
+    open_session(request, response, saved["user_id"])
+
+
+@private.get("/passkeys")
+async def list_passkeys(user: User, request: Request):
+    return request.app.state.db.all("SELECT id, name, origin, created, used FROM passkeys WHERE user_id = ? ORDER BY id", user["id"])
+
+
+@private.post("/passkeys/start")
+async def start_passkey(body: PasswordAndCode, user: User, request: Request):
+    """It will open the door on its own, so it asks for all that the door asks for now."""
+    app = request.app.state
+    await confirm_password(app, user, body.password)
+    if user["totp"]:
+        second_factor(app, user, body.code)
+    mine = app.db.all("SELECT credential FROM passkeys WHERE user_id = ?", user["id"])
+    return {"challenge": app.challenges.new(f"new:{user['id']}"), "algorithms": passkeys.ALGORITHMS,
+            "user": passkeys.encode(f"{PROJECT}:{user['id']}".encode()), "name": user["name"],
+            "known": [row["credential"] for row in mine]}
+
+
+@private.post("/passkeys", status_code=201)
+async def add_passkey(body: NewPasskey, user: User, request: Request):
+    app = request.app.state
+    try:
+        new = passkeys.register(app.challenges, f"new:{user['id']}", site_name(request), *map(
+            passkeys.decode, (body.client_data, body.device_data, body.public)))
+    except passkeys.Rejected as reason:
+        log.warning("A passkey was not accepted: %s", reason)
+        raise Problem(403, "wrong_passkey") from None
+    app.db.insert("passkeys", user_id=user["id"], name=body.name, created=time.time(), **new)
+    app.db.audit(user["name"], "passkey_added", body.name)
+
+
+@private.delete("/passkeys/{passkey_id}")
+async def delete_passkey(passkey_id: int, user: User, request: Request):
+    db = request.app.state.db
+    saved = db.one("SELECT * FROM passkeys WHERE id = ? AND user_id = ?", passkey_id, user["id"])
+    if not saved:
+        raise Problem(404, "not_found")
+    db.run("DELETE FROM passkeys WHERE id = ?", passkey_id)
+    db.audit(user["name"], "passkey_deleted", saved["name"])
 
 
 @private.put("/profile")
@@ -1258,6 +1362,7 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
     app.state.sessions = auth.Sessions(db)
     app.state.attempts, app.state.attempts_wide = auth.Attempts(5), auth.Attempts(50)
     app.state.attempts_code, app.state.new_factors = auth.Attempts(10, 3600), {}
+    app.state.challenges = passkeys.Challenges()
     app.state.setup = None if db.one("SELECT 1 FROM users") else auth.SetupCode()
     app.state.manager = manager = Manager(db, secrets, data_dir, run_step)
     app.state.notifier = manager.notifier = notify.Notifier(db, secrets, PROJECT, manager.tasks)

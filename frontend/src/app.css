@@ -20,7 +20,7 @@ h2{font-size:15px;font-weight:600}
 
 .shell{height:100%;display:grid;grid-template-columns:216px minmax(0,1fr)}
 .nav{padding:14px 10px;display:flex;flex-direction:column;gap:1px;overflow:auto}
-.nav b{display:flex;align-items:center;gap:8px;font-weight:600;padding:2px 8px 14px;text-transform:capitalize}
+.nav b{display:flex;align-items:center;gap:11px;font-size:20px;font-weight:600;letter-spacing:-.01em;padding:4px 8px 18px;text-transform:capitalize}
 .nav a,.nav button{padding:5px 8px;border-radius:5px;color:var(--mid);display:flex;justify-content:space-between;gap:8px}
 .nav a:hover,.nav button:hover{background:var(--hover)}
 .nav a[aria-current]{background:var(--sel);color:var(--ink)}
@@ -97,19 +97,11 @@ code,.code{font:13px/1.6 var(--mono)}
 
 .gate{min-height:100%;display:grid;place-items:center;padding:20px}
 .gate form{width:min(340px,100%);display:grid;gap:14px}
-.gate h1{text-transform:capitalize}
+.gate h1{text-transform:capitalize;font-size:28px}
+.nav .alert{color:var(--bad);font-weight:600}
 
 dialog{border:1px solid var(--line);border-radius:10px;background:var(--pop);color:var(--ink);padding:0;width:min(540px,calc(100vw - 32px));margin:14vh auto auto;box-shadow:0 16px 50px rgb(0 0 0/.35)}
 dialog::backdrop{background:rgb(0 0 0/.3)}
 dialog .ask{padding:18px;display:grid;gap:12px}
 dialog .ask .buttons{justify-content:flex-end}
 
-@media(max-width:1080px){
-.shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-.nav{flex-direction:row;padding:6px 10px;overflow-x:auto}.nav b{padding:5px 8px;flex:none}.nav small,.nav .past{display:none}.nav .end{margin:0}.nav a,.nav button{flex:none}
-main{margin:0;border-width:1px 0 0;border-radius:0}}
-@media(max-width:860px){
-.work{grid-template-columns:minmax(0,1fr);position:relative}
-.det{position:absolute;inset:auto 0 0;height:min(72%,480px);background:var(--pop);border:0;border-top:1px solid var(--line);box-shadow:0 -12px 40px rgb(0 0 0/.25);z-index:2}
-.dh .close{display:block}}
-@media(max-width:600px){.btn,.tabs button{height:36px}kbd{display:none}}

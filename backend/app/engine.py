@@ -11,6 +11,8 @@ from .snapshots import get_provider
 from .state import DONE, RETRYABLE, BACKUP, ROLLBACK, STEPS
 from .store import Busy, Redactor, Run, host_lock, new_run_id
 
+LOOKING = {"check_before", "search"}
+
 
 class Engine:
     """One pass over several hosts. `hosts` are inventory hosts."""
@@ -89,7 +91,8 @@ class Engine:
             self.run.emit(kind, **values)
             pending = []
             for name in self._names:
-                if self.hosts[name].is_self:
+                # Looking is harmless; updating it could cut this very process.
+                if self.hosts[name].is_self and not set(self.run.state.step_names) <= LOOKING:
                     self.run.emit("host_finished", host=name, status="skipped",
                                   message="This is the machine running the update.")
                 else:

@@ -2,11 +2,13 @@
   import { api, app, loadSession, refresh, t, when } from './lib/app.svelte.js';
   import Logo from './lib/Logo.svelte';
   import Palette from './lib/Palette.svelte';
+  import TouchNav from './lib/TouchNav.svelte';
   import Gate from './pages/Gate.svelte';
   import HostForm from './pages/HostForm.svelte';
   import Hosts from './pages/Hosts.svelte';
   import Integrations from './pages/Integrations.svelte';
   import Keys from './pages/Keys.svelte';
+  import More from './pages/More.svelte';
   import Playbooks from './pages/Playbooks.svelte';
   import Policies from './pages/Policies.svelte';
   import Run from './pages/Run.svelte';
@@ -32,6 +34,7 @@
   async function logout() {
     await api('POST', '/logout').catch(() => {});
     app.user = app.hosts = null;
+    loadSession().catch(() => {});
   }
   function keys(e) {
     if (app.user && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette = true; }
@@ -47,8 +50,8 @@
   <Gate />
 {:else}
   <div class="shell">
-    <nav class="nav">
-      <b><Logo busy={running > 0} />{app.project}</b>
+    {#if app.touch}<TouchNav page={parts[0]} {pending} {running} />{:else}<nav class="nav">
+      <b><Logo size={34} busy={running > 0} />{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
@@ -56,7 +59,7 @@
       <a href="#/policies" aria-current={at('policies')}>{t('policies')}</a>
       <a href="#/integrations" aria-current={at('integrations')}>{t('integrations')}</a>
       <a href="#/keys" aria-current={at('keys')}>{t('keys')}</a>
-      <a href="#/settings" aria-current={at('settings')}>{t('settings')}<i>{app.newer ? 1 : ''}</i></a>
+      <a href="#/settings" aria-current={at('settings')}>{t('settings')}<i class="alert">{app.newer ? 1 : ''}</i></a>
       {#if app.runs.length}
         <small>{t('recent')}</small>
         {#each app.runs.slice(0, 5) as run (run.id)}
@@ -64,7 +67,7 @@
         {/each}
       {/if}
       <button class="end" onclick={logout}>{t('logout')}<i>{app.user}</i></button>
-    </nav>
+    </nav>{/if}
     <main>
       {#if parts[0] === 'runs' && parts[1]}
         {#key parts[1]}<Run id={parts[1]} onfind={() => (palette = true)} />{/key}
@@ -75,6 +78,7 @@
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />
       {:else if parts[0] === 'settings'}<Settings />
+      {:else if parts[0] === 'more'}<More onfind={() => (palette = true)} onlogout={logout} />
       {:else if parts[1] === 'new'}<HostForm />
       {:else if parts[2] === 'edit'}{#key parts[1]}<HostForm id={+parts[1]} />{/key}
       {:else}<Hosts selected={+parts[1] || null} onfind={() => (palette = true)} />{/if}

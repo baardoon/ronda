@@ -1,5 +1,17 @@
 # Changes
 
+## 0.7.0
+
+- An interface of its own for phones and tablets: the menu by the thumb, the steps of each host in a
+  strip, and the details on the whole screen. It can be added to the home screen.
+- **Passkeys**: sign in with the fingerprint, face or PIN of your device. Needs HTTPS and a name.
+- The machine that runs this application, and its hypervisor, can now be searched for updates.
+  They are still never updated from here.
+- Looking for a new version shows that it is looking, and the answer in green or red.
+- Larger icon and name.
+- **Experimental: Windows Server 2022 and 2025**, with Windows Update through SSH. It has not been
+  tried on a real server yet: start with one that does not matter. See `docs/windows.md`.
+
 ## 0.6.1
 
 - The application says when there is a new version and can update itself: from the web, or

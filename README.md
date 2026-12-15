@@ -2,8 +2,8 @@
 
 # Ronda
 
-Updates Linux servers through SSH and checks that they still work. No agents:
-the servers only need SSH and Python.
+Updates Linux and Windows servers through SSH and checks that they still work. No agents:
+the servers only need SSH, and Python on Linux.
 
 For each host: check that it is healthy, search for updates, take a snapshot,
 upgrade, restart the services that need it, and check again. A host that fails
@@ -15,15 +15,17 @@ does not affect the others.
 </picture>
 
 - Debian, Ubuntu, Fedora, Rocky Linux and Alpine, as root or with sudo.
+- Windows Server 2022 and 2025, through Windows Update. **New and experimental**: see [Windows](docs/windows.md).
 - Critical hosts last and one at a time. It stops after several failures in a row.
 - Schedules, and notices by email, Telegram, ntfy or webhook.
 - Your own playbooks, from Git or from your computer.
 - Updates itself from the web, and goes back if the new version does not start.
+- An interface of its own for phones and tablets. Signing in with passkeys.
 - One container and one volume. No account, no telemetry.
 
-> **Status: beta.** Every distribution above is tested with real updates in containers.
-> Snapshots need Proxmox VE, and that integration has only been tested against a
-> simulated server so far.
+> **Status: beta.** Every Linux distribution above is tested with real updates in containers.
+> Windows has not been tried on a real server yet. Snapshots need Proxmox VE, and going back with
+> it has only been tested against a simulated server so far.
 
 In English, Spanish and French.
 
@@ -152,7 +154,7 @@ Set them in the inventory, for a host or a group. Defaults are in
 | `update_snapshot_ref` | How the platform calls the host. Default: its name |
 | `update_auto_rollback` | Go back if the update fails. **Undoes data too.** Default: no |
 | `update_critical` | Goes at the end, one at a time, in inventory order |
-| `update_self` | The machine running this tool, or its hypervisor: never updated |
+| `update_self` | The machine running this tool, or its hypervisor: searched, never updated |
 | `update_min_free_mb` | Free space required, per path |
 | `update_restart_services` | Always restarted after an upgrade |
 | `update_restart_exclude` | Never restarted, only reported |

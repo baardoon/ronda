@@ -193,9 +193,12 @@ def test_a_run_in_progress_cannot_be_retried(start, tmp_path):
             start(None, FakeSteps(), engine=retry)
 
 
-def test_the_machine_running_the_app_is_skipped(start):
+def test_the_machine_running_the_app_is_skipped(start, tmp_path):
     hosts = make_hosts("a", "b")
     hosts[0].is_self = True
     steps = FakeSteps()
     assert statuses(start(hosts, steps)) == {"a": "skipped", "b": "changed"}
     assert steps.hosts() == ["b"]
+    looking = FakeSteps()
+    engine = Engine.start(load_settings(data_dir=str(tmp_path / "other")), hosts, steps=("check_before", "search"), run_step=looking)
+    assert statuses(start(hosts, looking, engine=engine))["a"] == "ok" and set(looking.hosts()) == {"a", "b"}

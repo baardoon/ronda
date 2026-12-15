@@ -36,7 +36,7 @@
   {/if}
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
   {#each policies ?? [] as p (p.id)}
-    <div class="row">
+    <div class="row item">
       <button onclick={() => edit(p)}>{p.id === 1 && p.name === 'Default' ? t('default_policy') : p.name}</button><span class="mid" title={summary(p)}>{summary(p)}</span><span class="mid">{t('used_by', p.hosts)}</span>
       <button class="btn red" disabled={p.id === 1 || p.hosts > 0} onclick={() => (deleting = p)}>{t('delete')}</button>
     </div>
@@ -51,5 +51,4 @@
   .row{grid-template-columns:minmax(100px,1fr) minmax(0,2fr) 90px auto;padding-inline-end:18px}
   .row .btn{padding:0 10px}
   .pad{padding:16px 18px;border-bottom:1px solid var(--line);max-width:none}.pad>*{max-width:560px}
-  @media(max-width:600px){.row{grid-template-columns:minmax(0,1fr) auto}.row span{display:none}}
 </style>

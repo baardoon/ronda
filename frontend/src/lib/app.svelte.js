@@ -5,9 +5,17 @@ import { texts } from './i18n.js';
 export const languages = { en: 'English', es: 'Español', fr: 'Français' };
 const browser = Object.keys(languages).find((code) => navigator.language?.startsWith(code)) ?? 'en';
 export const app = $state({
-  project: '', user: null, setup: false, ready: false, version: '', language: browser, second_factor: false, recovery_left: 0, newer: '',
+  project: '', user: null, setup: false, ready: false, version: '', language: browser, second_factor: false, passkeys: false, touch: false, phone: false, narrow: false, recovery_left: 0, newer: '',
   path: location.hash.slice(1) || '/hosts', hosts: null, runs: [],
 });
+
+// Fingers need another interface, and a small window gets it too. The styles are in touch.css.
+for (const [name, query] of Object.entries({ touch: '(max-width:1080px), (hover:none) and (pointer:coarse)', phone: '(max-width:700px)', narrow: '(max-width:1080px)' })) {
+  const media = matchMedia(query);
+  const set = () => { app[name] = media.matches; document.documentElement.classList.toggle(name, media.matches); };
+  media.addEventListener('change', set);
+  set();
+}
 
 addEventListener('hashchange', () => (app.path = location.hash.slice(1) || '/hosts'));
 export const go = (path) => (location.hash = path);

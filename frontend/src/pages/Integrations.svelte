@@ -49,7 +49,7 @@
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
   {#if data && !data.saved.length && !form}<p class="none">{t('no_integrations')}</p>{/if}
   {#each data?.saved ?? [] as i (i.id)}
-    <div class="row">
+    <div class="row item">
       <button onclick={() => edit(i)}>{i.name}</button><span class="mid">{data.kinds.find((k) => k.kind === i.kind)?.title}</span><span class="mid">{t('used_by', i.hosts)}</span>
       <button class="btn red" disabled={i.hosts > 0} onclick={() => (deleting = i)}>{t('delete')}</button>
     </div>
@@ -64,5 +64,4 @@
   .row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 120px auto;padding-inline-end:18px}
   .row .btn{padding:0 10px}
   .pad{padding:16px 18px;border-bottom:1px solid var(--line);max-width:none}.pad>*{max-width:560px}
-  @media(max-width:600px){.row{grid-template-columns:minmax(0,1fr) auto}.row span{display:none}}
 </style>

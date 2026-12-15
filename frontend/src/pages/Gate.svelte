@@ -1,6 +1,7 @@
 <script>
   import Logo from '../lib/Logo.svelte';
   import { api, app, loadSession, t } from '../lib/app.svelte.js';
+  import { enter as touch, possible } from '../lib/passkeys.js';
   let code = $state(''), name = $state(''), password = $state(''), digits = $state(''), asked = $state(false), error = $state(''), busy = $state(false);
   async function enter(e) {
     e.preventDefault();
@@ -15,11 +16,16 @@
     }
     busy = false;
   }
+  async function passkey() {
+    busy = true; error = '';
+    try { await touch(); await loadSession(); } catch (problem) { error = problem.text; }
+    busy = false;
+  }
 </script>
 
 <div class="gate">
   <form onsubmit={enter}>
-    <Logo size={48} />
+    <Logo size={76} />
     <h1>{app.project}</h1>
     {#if app.setup}
       <p>{t('welcome')}</p>
@@ -31,6 +37,7 @@
     {#if asked}<label><span>{t('phone_code')}</span><input {@attach (node) => node.focus()} bind:value={digits} required maxlength="20" autocomplete="one-time-code" spellcheck="false"><span class="hint">{t('phone_code_hint')}</span></label>{/if}
     {#if app.setup}<p class="hint">{t('password_hint')}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <div class="buttons"><button class="btn main" disabled={busy}>{app.setup ? t('create') : t('login')}</button></div>
+    <div class="buttons"><button class="btn main" disabled={busy}>{app.setup ? t('create') : t('login')}</button>
+      {#if app.passkeys && possible}<button type="button" class="btn" disabled={busy} onclick={passkey}>{t('use_passkey')}</button>{/if}</div>
   </form>
 </div>

@@ -177,5 +177,6 @@ icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
   .contains{grid-column:2}
   .link{text-decoration:underline}
   select{width:auto}
-  @media(max-width:600px){.checkrow{grid-template-columns:minmax(0,1fr) auto}.checkrow input{grid-row:2}.checkrow .contains{grid-row:3;grid-column:1}}
+  :global(.touch) .checkrow .btn{height:46px}
+  :global(.phone) .checkrow{grid-template-columns:minmax(0,1fr) auto}:global(.phone) .checkrow input{grid-row:2;grid-column:1/-1}:global(.phone) .checkrow .contains{grid-row:3}
 </style>

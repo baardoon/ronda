@@ -3,11 +3,11 @@
   let { onclose } = $props();
   let query = $state(''), at = $state(0), error = $state('');
   const open = (node) => node.showModal();
-  const updatable = $derived((app.hosts ?? []).filter((h) => !h.is_self && !h.busy).map((h) => h.id));
+  const idle = $derived((app.hosts ?? []).filter((h) => !h.busy).map((h) => h.id));
   const items = $derived([
     ...(app.hosts ?? []).map((h) => [h.name, h.address, () => go('/hosts/' + h.id)]),
     [t('add_host'), t('action'), () => go('/hosts/new')],
-    ...(updatable.length ? [[t('search_updates'), t('action'), () => start('search', updatable)]] : []),
+    ...(idle.length ? [[t('search_updates'), t('action'), () => start('search', idle)]] : []),
     [t('runs'), t('action'), () => go('/runs')], [t('keys'), t('action'), () => go('/keys')],
     [t('schedules'), t('action'), () => go('/schedules')], [t('playbooks'), t('action'), () => go('/playbooks')], [t('policies'), t('action'), () => go('/policies')], [t('integrations'), t('action'), () => go('/integrations')],
     [t('settings'), t('action'), () => go('/settings')],

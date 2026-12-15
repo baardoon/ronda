@@ -5,7 +5,7 @@
 - **Where it runs:** any machine with Docker and Compose. About 500 MB of disk and
   512 MB of memory for a few hosts.
 - **The hosts to update:** SSH and Python 3, and root or a user with sudo. Debian,
-  Ubuntu, Fedora, Rocky Linux and Alpine are tested.
+  Ubuntu, Fedora, Rocky Linux and Alpine are tested. For Windows, see [its guide](windows.md).
 
 Do not add the machine that runs it as an ordinary host: restarting Docker in the middle
 of an update would cut that same update. If you add it, mark it as such and it will
@@ -46,6 +46,12 @@ Another proxy works too if it keeps the `Host` header and sends `X-Forwarded-For
 
 Then turn on the **second factor** in **Settings**, and keep the recovery codes away from
 the phone.
+
+With the name and HTTPS you can also add **passkeys** there: you sign in with the fingerprint, face or
+PIN of your device, without the password or the code. Browsers do not allow them with an IP
+address. A passkey belongs to that name: if you change it, add a new one.
+
+On a phone or tablet, the menu of the browser can add it to the home screen.
 
 ## 3. Add the first host
 

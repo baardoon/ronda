@@ -78,7 +78,8 @@ class Scheduler:
         return run_id, f"busy: {', '.join(left_out)}" if left_out else ""
 
     def targets(self, schedule):
-        hosts = self.db.all("SELECT id, name, tags FROM hosts WHERE is_self = 0 ORDER BY critical, name")
+        hosts = self.db.all("SELECT id, name, tags FROM hosts WHERE is_self = 0 OR ? ORDER BY critical, name",
+                            schedule["kind"] == "search")   # the one running this can be looked at, not updated
         if schedule["target"] == "tag":
             return [h for h in hosts if schedule["tag"] in json.loads(h["tags"])]
         if schedule["target"] == "hosts":

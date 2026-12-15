@@ -13,10 +13,11 @@
   const filters = { all: () => true, with_updates: (h) => h.packages?.length, with_failure: (h) => h.status === 'failed' };
   const shown = $derived(hosts.filter(filters[filter]));
   const host = $derived(hosts.find((h) => h.id === selected));
-  const free = (h) => !h.is_self && !h.busy;
+  const free = (h) => !h.busy;
+  const updatable = (h) => !h.is_self && !h.busy;   // the one running this is only looked at
   const chosen = $derived(shown.filter((h) => marked.includes(h.id) && free(h)));
   const targets = $derived(chosen.length ? chosen : shown.filter(free));
-  const updates = $derived((chosen.length ? chosen : shown).filter((h) => free(h) && (h.packages?.length || chosen.length)));
+  const updates = $derived((chosen.length ? chosen : shown).filter((h) => updatable(h) && (h.packages?.length || chosen.length)));
   const unchecked = $derived((asking ?? []).filter((h) => !h.checks.length).map((h) => h.name));
 
   const snapshots = (h) => policies.find((p) => p.id === (h.policy_id ?? 1))?.snapshot;
@@ -38,7 +39,7 @@
 
 <div class="bar">
   <p><span>{t('hosts')}</span></p>
-  <button class="btn" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
+  <button class="btn find" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
   <a class="btn" href="#/hosts/new">{t('add_host')}</a>
 </div>
 {#if !app.hosts}<p class="none">{t('loading')}</p>
@@ -71,11 +72,11 @@
         {@const group = shown.filter((h) => h.critical === critical)}
         {#if group.length && critical}<div class="group">{t('critical')}<span>{t('critical_hint')}</span></div>{/if}
         {#each group as h (h.id)}
-          <div class="row" class:sel={h.id === selected}>
+          <div class="row host" class:sel={h.id === selected}>
             <span><input type="checkbox" aria-label={t('select', h.name)} checked={marked.includes(h.id)} onchange={() => toggle(h.id)}></span>
             <a href="#/hosts/{h.id}">{h.name}{#each h.tags as tag}<span class="low tag">{tag}</span>{/each}</a>
             <span class="state {status(h)}"><Icon status={status(h)} />{label(h)}</span>
-            <span>{#if h.packages?.length}{h.packages.length}{#if security(h)}<span class="low">, {t('security_n', security(h))}</span>{/if}{:else}<span class="low">—</span>{/if}</span>
+            <span>{#if h.packages?.length}{h.packages.length}{#if security(h)}<span class="low">, {t('security_n', security(h))}</span>{/if}{:else}<span class="low none-yet">—</span>{/if}</span>
             <span class="low extra">{when(h.checked)}</span><span class="low extra">{when(h.updated)}</span>
           </div>
         {/each}
@@ -93,7 +94,7 @@
           {#if host.reboot}<p>{t('reboot_needed')}</p>{/if}
           <div class="act">
             {#if free(host)}
-              {#if host.packages?.length}<button class="btn" onclick={() => (asking = [host])}>{t('update')}</button>{/if}
+              {#if host.packages?.length && updatable(host)}<button class="btn" onclick={() => (asking = [host])}>{t('update')}</button>{/if}
               <button class="btn" onclick={() => act(() => start('search', [host.id]))}>{t('search_updates')}</button>
             {/if}
             <button class="btn" disabled={host.busy || testing} onclick={() => test(host)}>{t('test')}</button>
@@ -104,7 +105,7 @@
         <div class="body">
           {#each host.snapshots as s (s.id)}
             <div class="snap"><span>{t('snapshot_of', when(s.created))}{#if s.error}<br><span class="error">{tr(s.error)}</span>{/if}</span>
-              <button class="btn" disabled={!free(host)} onclick={() => (returning = s)}>{t('go_back')}</button>
+              <button class="btn" disabled={!updatable(host)} onclick={() => (returning = s)}>{t('go_back')}</button>
               <button class="btn" disabled={host.busy} onclick={() => (dropping = s)}>{t('delete')}</button></div>
           {/each}
           {#if host.packages?.length}<p class="sub">{t('packages_n', host.packages.length)}</p><Packages packages={host.packages} />
@@ -135,9 +136,20 @@
   .head{padding-top:10px}
   .tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;align-items:flex-start;padding-inline-start:8px}
   .tools .buttons{padding-bottom:8px}
-  .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(120px,1fr) minmax(90px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
+  .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(134px,1fr) minmax(100px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
   .row>span:first-child{text-overflow:clip;padding:0}
   .tag{margin-inline-start:8px}
   .row a{align-self:stretch;display:flex;align-items:center}
-  @media(max-width:600px){.row{grid-template-columns:28px minmax(90px,1.4fr) minmax(100px,1fr) 60px;min-height:44px}.extra,.tag{display:none}}
+  :global(.touch) .row{grid-template-columns:44px minmax(110px,1.6fr) minmax(130px,1fr) minmax(90px,1fr) minmax(0,.8fr)}
+  :global(.touch) .row>span:last-child{display:none}
+  :global(.touch) .row>span:first-child{display:grid;align-items:center}
+  :global(.touch) .row a{font-weight:500}
+  :global(.phone) .tools{display:block;padding:0 0 0 8px}
+  :global(.phone) .tools .buttons{margin-inline-start:-8px}:global(.phone) .tools .buttons .btn{flex:1 1 auto}:global(.phone) .tools .buttons>span{flex:1 0 100%}
+  :global(.phone) .row.cols{display:none}
+  :global(.phone) .row.host{grid-template-columns:44px minmax(0,1fr) auto;padding-block:8px;gap:0 2px}
+  :global(.phone) .host>span:first-child{grid-row:1/span 2;align-self:center}
+  :global(.phone) .host a{grid-column:2/-1;font-size:16px;min-height:28px}
+  :global(.phone) .host .state{grid-column:2;color:var(--mid)}
+  :global(.phone) .extra,:global(.phone) .none-yet{display:none}
 </style>

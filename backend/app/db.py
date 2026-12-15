@@ -94,6 +94,12 @@ MIGRATIONS = [
     ALTER TABLE users ADD COLUMN recovery TEXT NOT NULL DEFAULT '[]';
     """,
     "ALTER TABLE hosts ADD COLUMN system TEXT NOT NULL DEFAULT 'linux';",
+    """
+    CREATE TABLE passkeys (
+      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+      name TEXT NOT NULL, credential TEXT NOT NULL UNIQUE, public BLOB NOT NULL, origin TEXT NOT NULL,
+      counter INTEGER NOT NULL, created REAL NOT NULL, used REAL);
+    """,
 ]
 
 

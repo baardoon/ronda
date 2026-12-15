@@ -2,6 +2,7 @@
   import { api, app, getClock, setClock, setTheme, t, theme, when, who, languages } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
   import SecondFactor from '../lib/SecondFactor.svelte';
+  import Passkeys from '../lib/Passkeys.svelte';
   import Domain from '../lib/Domain.svelte';
   import Updates from '../lib/Updates.svelte';
   import Notifications from '../lib/Notifications.svelte';
@@ -53,6 +54,7 @@
       <div class="buttons"><button class="btn">{t('save')}</button>{@render message('password')}</div>
     </form></section>
     <section><SecondFactor /></section>
+    <section><Passkeys /></section>
     <section>
       <h2>{t('activity')}</h2>
       <div>{#each audit as entry (entry.id)}<p class="entry"><span class="low">{when(entry.time)}</span><span>{texts['a_' + entry.action] ? t('a_' + entry.action) : entry.action}</span><span class="mid">{who(entry.user)}{entry.target && ', ' + entry.target}</span></p>{/each}</div>
@@ -61,4 +63,4 @@
   </div>
 </div>
 
-<style>.entry{display:grid;grid-template-columns:110px 150px minmax(0,1fr);gap:10px;padding:5px 0;overflow-wrap:anywhere}.form form{max-width:none}</style>
+<style>.entry{display:grid;grid-template-columns:110px 150px minmax(0,1fr);gap:10px;padding:5px 0;overflow-wrap:anywhere}:global(.phone) .entry{grid-template-columns:minmax(0,1fr) auto;gap:0 10px}:global(.phone) .entry span:first-child{grid-column:2;grid-row:1}:global(.phone) .entry span:last-child{grid-column:1/-1}.form form{max-width:none}</style>

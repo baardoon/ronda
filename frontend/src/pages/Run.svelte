@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { api, app, duration, refresh, t, when, who, tr } from '../lib/app.svelte.js';
+  import { api, app, duration, go, refresh, t, when, who, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import Packages from '../lib/Packages.svelte';
@@ -54,7 +54,7 @@
 
   // Show something useful without a click: the failure, or what is in progress.
   function first() {
-    if (sel || !hosts.length || !run.steps.length || innerWidth <= 860) return;
+    if (sel || !hosts.length || !run.steps.length || app.narrow) return;
     const h = hosts.find((x) => x.status === 'failed') ?? hosts.find((x) => x.status === 'running') ?? hosts[0];
     pick(h.name, stepOf(h));
   }
@@ -64,7 +64,11 @@
     if (!chosen && sel?.host === h.name && h.status === 'running') { const s = stepOf(h); if (s !== sel.step) pick(h.name, s); }
     else if (sel?.host === h.name) fetchOutput();
   }
-  function pick(name, s) { sel = { host: name, step: s }; raw = false; text = ''; next = 0; fetchOutput(); }
+  // What is open covers the list, so the back button of the phone must close it.
+  const detail = $derived(app.path.endsWith('/detail'));
+  $effect(() => { if (app.narrow && !detail) sel = null; });
+  const shut = () => (app.narrow && detail ? history.back() : (sel = null));
+  function pick(name, s) { if (app.narrow && !detail) go(`/runs/${id}/detail`); sel = { host: name, step: s }; raw = false; text = ''; next = 0; fetchOutput(); }
 
   async function fetchOutput() {
     if (!sel) return;
@@ -105,7 +109,7 @@
 
 <div class="bar">
   <p><a href="#/runs">{t('runs')}</a> / <span>{id}</span></p>
-  <button class="btn" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
+  <button class="btn find" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
   {#if live}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>{#if meta.playbook && run.reason}<button class="btn red" onclick={() => (cutting = true)}>{t('cut_now')}</button>{/if}
   {:else if failed.length && !meta.playbook}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
 </div>
@@ -132,8 +136,9 @@
         {@const group = shown.filter((h) => h.critical === critical)}
         {#if group.length && critical}<div class="group">{t('critical')}<span>{t('critical_hint')}</span></div>{/if}
         {#each group as h (h.name)}
-          <div class="row matrix" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}>
-            <span>{h.name}</span>
+          <div class="row matrix host" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}>
+            {#if app.phone}<button class="who" onclick={() => { chosen = true; pick(h.name, stepOf(h)); }}><b>{h.name}</b><span class="mid">{['failed', 'running', 'interrupted'].includes(h.status) ? title(stepOf(h)) + ', ' : ''}{t('s_' + h.status)}</span></button>
+            {:else}<span>{h.name}</span>{/if}
             {#each run.steps as s}
               {@const c = h.steps[s]}
               <button class="cell {c.status}" aria-pressed={sel?.host === h.name && sel.step === s} aria-label="{h.name}, {title(s)}: {t('s_' + c.status)}"
@@ -147,7 +152,8 @@
     {#if host && step}
       <section class="det" aria-label={title(sel.step)}>
         <div class="dh">
-          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={() => (sel = null)}>{t('close')}</button></h2>
+          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={shut}>{t('close')}</button></h2>
+          {#if app.phone}<div class="strip">{#each run.steps as s}<button {@attach (node) => { if (sel?.step === s) node.scrollIntoView({ block: 'nearest', inline: 'center' }); }} class="state {host.steps[s].status}" aria-pressed={sel.step === s} onclick={() => { chosen = true; pick(host.name, s); }}><Icon status={host.steps[s].status} />{title(s, 'step_')}</button>{/each}</div>{/if}
           <p>{host.name}. {t('s_' + step.status)}{time(step) && ', ' + time(step)}</p>
           {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{tr(step.message)}</p>
           {:else if host.message && step.status === 'waiting'}<p>{tr(host.message)}</p>{/if}
@@ -186,5 +192,12 @@
   .cell:hover{background:var(--sel)}
   .cell[aria-pressed=true]{background:var(--sel);box-shadow:inset 0 0 0 1px var(--low)}
   .cell.running,.cell.failed{color:var(--ink)}
-  @media(max-width:600px){.matrix{min-height:44px;grid-template-columns:minmax(96px,1.8fr) repeat(var(--n),minmax(var(--w),1fr))}.cell{justify-content:center;padding:0}.cell span{display:none}.cols>span:not(:first-child){padding:0 2px;text-align:center}}
+  :global(.narrow) .cell span{display:none}:global(.narrow) .cell{justify-content:center}
+  :global(.narrow) .cols>span:not(:first-child){text-align:center;padding:0 2px;font-size:12px}
+  :global(.phone) .matrix.cols{display:none}
+  :global(.phone) .matrix.host{display:flex;flex-wrap:wrap;width:auto;padding:8px 12px 4px 18px}
+  .who{display:flex;flex:1 0 100%;justify-content:space-between;align-items:baseline;gap:12px;min-height:30px}.who b{font-weight:500;font-size:16px;overflow:hidden;text-overflow:ellipsis}.who span{white-space:nowrap}
+  :global(.phone) .cell{flex:1 0 38px;height:42px;margin:0;background:none}
+  .strip{display:flex;gap:4px;overflow-x:auto;margin:10px -18px 2px;padding:0 18px;scrollbar-width:none}
+  .strip button{flex:none;height:40px;padding:0 12px;border-radius:8px;color:var(--mid)}.strip button[aria-pressed=true]{background:var(--sel);color:var(--ink)}
 </style>
