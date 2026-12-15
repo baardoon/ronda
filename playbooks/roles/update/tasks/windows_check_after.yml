@@ -1,5 +1,5 @@
 - name: Check that the host is still healthy
-  health_check:
+  windows_health:
     checks: "{{ update_checks }}"
     # After a reboot, services of Windows take longer.
     retries: "{{ [update_check_retries, 24] | max }}"

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.7.1
+
+- Fixes updates of Linux hosts, which in some installations of 0.7.0 failed in the first check with
+  "Python is missing on the host [...] /usr/bin/pwsh". Those hosts were not touched.
+
 ## 0.7.0
 
 - An interface of its own for phones and tablets: the menu by the thumb, the steps of each host in a

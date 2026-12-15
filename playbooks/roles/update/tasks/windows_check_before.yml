@@ -4,7 +4,7 @@
     min_free_mb: "{{ update_windows_min_free_mb }}"
 
 - name: Check that the host is healthy
-  health_check:
+  windows_health:
     checks: "{{ update_checks }}"
     retries: 2
     delay: "{{ update_check_delay }}"
