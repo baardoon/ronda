@@ -1,6 +1,7 @@
 <script>
-  import { api, app, t, when } from '../lib/app.svelte.js';
+  import { api, app, clockTime, t, when } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
+  import Time from '../lib/Time.svelte';
   let schedules = $state(null), form = $state(null), deleting = $state(null), error = $state('');
   const load = async () => { try { schedules = await api('GET', '/schedules'); } catch (e) { error = e.text; } };
   load();
@@ -13,7 +14,7 @@
   const fields = ({ name, enabled, kind, days, time, timezone, target, tag, hosts }) => ({ name, enabled, kind, days, time, timezone, target, tag, hosts });
   const edit = (s) => { error = ''; form = s ? { id: s.id, ...fields($state.snapshot(s)) }
     : { name: '', enabled: true, kind: 'search', days: [0, 1, 2, 3, 4, 5, 6], time: '04:00', timezone: here, target: 'all', tag: tags[0] ?? '', hosts: [] }; };
-  const times = (s) => `${s.days.length === 7 ? t('every_day') : s.days.map((d) => day(d)).join(', ')}, ${s.time}${s.timezone === here ? '' : ` (${s.timezone})`}`;
+  const times = (s) => `${s.days.length === 7 ? t('every_day') : s.days.map((d) => day(d)).join(', ')}, ${clockTime(s.time)}${s.timezone === here ? '' : ` (${s.timezone})`}`;
   const result = (s) => s.result.startsWith('busy: ') ? t('r_some_busy', s.result.slice(6)) : ['missed', 'busy', 'no_hosts', 'error'].includes(s.result) ? t('r_' + s.result) : s.result;
   async function send(id, body) {
     error = '';
@@ -29,7 +30,7 @@
       <label><span>{t('what_runs')}</span><select bind:value={form.kind}><option value="search">{t('kind_search')}</option><option value="update">{t('kind_update')}</option></select></label>
       {#if form.kind === 'update'}<p class="hint">{t('update_alone')}</p>{/if}
       <fieldset><legend>{t('days')}</legend>{#each [0, 1, 2, 3, 4, 5, 6] as d}<label class="check" title={day(d, 'long')}><input type="checkbox" value={d} bind:group={form.days}>{day(d)}</label>{/each}</fieldset>
-      <label><span>{t('time')}</span><input type="time" bind:value={form.time} required></label>
+      <div class="field"><span>{t('time')}</span><Time bind:value={form.time} /></div>
       <label><span>{t('timezone')}</span><select bind:value={form.timezone}>{#each zones as z}<option>{z}</option>{/each}</select></label>
       <label><span>{t('which_hosts')}</span><select bind:value={form.target}>{#each ['all', 'tag', 'hosts'] as x}<option value={x}>{t('target_' + x)}</option>{/each}</select></label>
       {#if form.target === 'tag'}
@@ -60,7 +61,7 @@
 {/if}
 
 <style>
-  .row{grid-template-columns:minmax(100px,1fr) minmax(0,2fr) 80px 170px auto;padding-inline-end:18px;height:auto;min-height:34px}
+  .row{grid-template-columns:minmax(100px,1fr) minmax(0,2fr) 80px 210px auto;padding-inline-end:18px;height:auto;min-height:34px}
   .row .btn{padding:0 10px}
   .last{grid-column:1/-1;margin:0;padding:0 0 8px}.last:empty{display:none}.last a{text-decoration:underline}
   .pad{padding:16px 18px;border-bottom:1px solid var(--line);max-width:none}.pad>*{max-width:560px}

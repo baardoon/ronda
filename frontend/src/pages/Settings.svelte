@@ -1,5 +1,5 @@
 <script>
-  import { api, app, setTheme, t, theme, when, who } from '../lib/app.svelte.js';
+  import { api, app, getClock, setClock, setTheme, t, theme, when, who } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
   import Webhooks from '../lib/Webhooks.svelte';
   let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
@@ -37,6 +37,8 @@
         <option value="en">English</option><option value="es">Español</option></select></label>
       <label><span>{t('theme')}</span><select bind:value={chosen} onchange={() => setTheme(chosen)}>
         {#each ['auto', 'light', 'dark'] as x}<option value={x}>{t('theme_' + x)}</option>{/each}</select></label>
+      <label><span>{t('clock')}</span><select value={getClock()} onchange={(e) => setClock(e.target.value)}>
+        {#each ['auto', '24', '12'] as x}<option value={x}>{t('clock_' + x)}</option>{/each}</select></label>
     </section>
     <section><form class="form" onsubmit={savePassword}>
       <h2>{t('change_password')}</h2>

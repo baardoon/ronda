@@ -97,7 +97,9 @@ def main():
         if before is not None:
             problems += ["%s has started to fail" % unit for unit in failing if unit not in before]
         if not problems:
-            module.exit_json(changed=False, failed_units=failing, stdout="\n".join(log + ["%d checks passed." % len(checks)]))
+            done = "%d checks passed." % len(checks) if checks else \
+                "No checks are configured for this host: only failed systemd units were looked at."
+            module.exit_json(changed=False, failed_units=failing, stdout="\n".join(log + [done]))
         log += ["Attempt %d of %d: %s" % (attempt, retries, text) for text in problems]
         if attempt < retries:
             time.sleep(module.params["delay"])

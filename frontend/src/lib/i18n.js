@@ -152,6 +152,7 @@ export const texts = {
   max_failures: ['Stop after this many failures in a row (0: never)', 'Parar tras estos fallos seguidos (0: nunca)'],
   timeout: ['Limit per step, in seconds', 'Límite por paso, en segundos'],
   appearance: ['Appearance', 'Aspecto'], language: ['Language', 'Idioma'], theme: ['Theme', 'Tema'],
+  clock: ['Time format', 'Formato de hora'], clock_auto: ['That of the language', 'El del idioma'], clock_24: ['24 hours (16:30)', '24 horas (16:30)'], clock_12: ['12 hours (4:30 PM)', '12 horas (4:30 PM)'], hour: ['Hour', 'Hora'], minute: ['Minute', 'Minuto'],
   theme_auto: ['As the system', 'El del sistema'], theme_light: ['Light', 'Claro'], theme_dark: ['Dark', 'Oscuro'],
   change_password: ['Change password', 'Cambiar contraseña'], current_password: ['Current password', 'Contraseña actual'],
   new_password: ['New password', 'Contraseña nueva'], activity: ['Activity', 'Actividad'],

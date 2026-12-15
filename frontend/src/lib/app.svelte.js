@@ -63,6 +63,21 @@ export function setTheme(value) {
 // A run is started by a person or by a schedule.
 export const who = (user) => user.startsWith('schedule:') ? t('by_schedule', user.slice(9)) : user;
 
+// 12 or 24 hours: what the person chose or, if nothing, what their language uses.
+let clock = $state('auto');
+try { clock = localStorage.getItem('clock') ?? 'auto'; } catch { /* blocked */ }
+export const getClock = () => clock;
+export function setClock(value) {
+  clock = value;
+  try { localStorage.setItem('clock', value); } catch { /* see above */ }
+}
+export const hour12 = () => clock === 'auto'
+  ? new Intl.DateTimeFormat(app.language, { hour: 'numeric' }).resolvedOptions().hour12 : clock === '12';
+const cycle = () => ({ hourCycle: hour12() ? 'h12' : 'h23' });
+export const fullDate = (time) => new Date(time * 1000).toLocaleString(app.language, { dateStyle: 'medium', timeStyle: 'short', ...cycle() });
+export const clockTime = (text) => new Date(`2024-01-01T${text}:00Z`).toLocaleTimeString(app.language,
+  { hour: '2-digit', minute: '2-digit', timeZone: 'UTC', ...cycle() });
+
 export function duration(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`
@@ -72,5 +87,5 @@ export function when(time) {
   if (!time) return t('never');
   const date = new Date(time * 1000), days = (Date.now() - date) / 864e5;
   return date.toLocaleString(app.language, days < 1 && date.getDate() === new Date().getDate()
-    ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    ? { hour: '2-digit', minute: '2-digit', ...cycle() } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...cycle() });
 }
