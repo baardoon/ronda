@@ -104,7 +104,13 @@ class Manager:
         self.db.audit(user, kind, f"{run_id}: {', '.join(r['name'] for r in rows)}")
         return run_id
 
-    def start_playbook(self, repository, path, ids, check, user):
+    def folder(self, repository):
+        return self.data_dir / "repositories" / repository["folder"]
+
+    def needs(self, repository, commit):
+        return self.data_dir / "repositories" / f"{repository['folder']}.needs" / commit
+
+    def start_playbook(self, repository, path, ids, check, user, snapshot=False):
         """Only the approved version, even if there is a newer one."""
         if not repository["approved"] or path not in json.loads(repository["playbooks"]):
             raise UserError("The playbook is not in the approved version.")
@@ -115,8 +121,14 @@ class Manager:
         def build(settings, workspace):
             files = workspace.dir / "files"
             files.mkdir(mode=0o700)
-            export(self.data_dir / "repositories" / repository["folder"], repository["approved"], files)
+            export(self.folder(repository), repository["approved"], files)
+            password, vault_file = self.vault.decrypt(repository["vault"]), ""
+            if password:
+                vault_file = str(workspace.dir / "vault")
+                workspace._write(workspace.dir / "vault", password + "\n")
             return PlaybookRun(dataclasses.replace(settings, playbooks_dir=str(files)), workspace.hosts, path, check,
+                               snapshot and not check, self.needs(repository, repository["approved"]), vault_file,
+                               {password} if len(password) >= 4 else (),
                                **({"launch": self.launch} if self.launch else {}))
         run_id = self._launch(rows, build, groups=True)
         self.db.insert("runs", id=run_id, kind="playbook", user=user, status="running", started=time.time(),
@@ -159,9 +171,10 @@ class Manager:
         self.db.update("runs", run_id, status="running", finished=None)
         self.db.audit(user, "retry", f"{run_id}: {', '.join(names)}")
 
-    def stop(self, run_id, user):
-        if run_id in self.active:
-            self.active[run_id].stop()
+    def stop(self, run_id, user, cut=False):
+        engine = self.active.get(run_id)
+        if engine:
+            engine.stop(**({"cut": True} if cut and isinstance(engine, PlaybookRun) else {}))
             self.db.audit(user, "stop", run_id)
 
     def row(self, run_id):

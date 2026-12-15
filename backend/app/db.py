@@ -79,6 +79,15 @@ MIGRATIONS = [
       playbooks TEXT NOT NULL DEFAULT '[]', checked REAL NOT NULL, error TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
     ALTER TABLE runs ADD COLUMN playbook TEXT;
     """,
+    """
+    ALTER TABLE repositories ADD COLUMN key_id INTEGER REFERENCES keys;
+    ALTER TABLE repositories ADD COLUMN host_key TEXT NOT NULL DEFAULT '';
+    ALTER TABLE repositories ADD COLUMN vault BLOB;
+    ALTER TABLE repositories ADD COLUMN needs TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE schedules ADD COLUMN repository_id INTEGER REFERENCES repositories;
+    ALTER TABLE schedules ADD COLUMN playbook TEXT NOT NULL DEFAULT '';
+    ALTER TABLE schedules ADD COLUMN snapshot INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

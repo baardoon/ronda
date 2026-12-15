@@ -1,12 +1,16 @@
 """A playbook as anyone would have it, from a Git server to four hosts."""
 import functools
 import http.server
+import json
 import os
 import subprocess
+import sys
 import threading
+import time
+from pathlib import Path
 
 import pytest
-from conftest import docker
+from conftest import LAB, docker
 from test_lab import BROKEN, GOOD, RPM
 
 FILES = {
@@ -80,3 +84,61 @@ def test_a_playbook_of_someone_else(application, fresh, git_server):
         assert hosts[name]["steps"]["c2"]["status"] == "changed"
     assert hosts[BROKEN]["steps"]["c2"]["status"] == "skipped" and hosts[BROKEN]["steps"]["c3"]["status"] == "failed"
     assert hosts[BROKEN]["steps"]["c1"]["status"] != "failed"   # the playbook had taken care of it
+
+
+def test_ssh_vault_collections_and_stopping(application, fresh, tmp_path):
+    """The Git server is one of the hosts, reached with a key and its verified fingerprint."""
+    server, target = GOOD[0], GOOD[1]
+    fresh(server, target)
+    key = application.call("POST", "/keys", name="lab")
+    host = application.lab_host(target, key)
+    row = application.call("GET", "/hosts")[0]
+    application.authorise(server, "root", key)
+
+    source, password = tmp_path / "source", tmp_path / "password"
+    source.mkdir()
+    password.write_text("the vault password")
+    encrypted = subprocess.run([Path(sys.executable).with_name("ansible-vault"), "encrypt_string", "--name", "hidden",
+                                "--vault-password-file", password, "a hidden value"],
+                               check=True, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C.UTF-8"}).stdout
+    files = {"requirements.yml": "collections:\n  - {name: community.general, version: 12.0.1}\n", "vars.yml": encrypted,
+             "site.yml": """
+- name: Everything
+  hosts: all
+  become: true
+  vars_files: [vars.yml]
+  tasks:
+    - community.general.ini_file: {path: /etc/lab.ini, section: lab, option: a, value: "{{ hidden }}", mode: "0600"}
+    - command: sleep 6
+    - file: {path: /etc/lab-too-far, state: touch, mode: "0600"}
+"""}
+    docker(server, "git init -q -b main --bare /srv/site.git && git init -q -b main /tmp/w")
+    for name, text in files.items():
+        subprocess.run(["docker", "exec", "-i", f"update-lab-{server}-1", "sh", "-c", f"cat > /tmp/w/{name}"], input=text, text=True, check=True)
+    docker(server, "cd /tmp/w && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm First && git push -q /srv/site.git main")
+
+    port = json.loads((LAB / ".state/inventory.yml").read_text())["all"]["hosts"][server]["ansible_port"]
+    url = f"ssh://root@127.0.0.1:{port}/srv/site.git"
+    new = {"name": "site", "url": url, "key_id": key["id"], "vault": "the vault password"}
+    wrong = application.web.post("/repositories", json={**new, "host_key": row["host_key"]})   # that of another machine
+    assert wrong.status_code == 400 and "fingerprint is another" in wrong.text
+    found = application.call("POST", "/repositories/scan", url=url)
+    number = application.call("POST", "/repositories", json={**new, "host_key": found["host_key"]})["id"]
+    read = application.call("GET", f"/repositories/{number}/changes")
+    assert read["needs"] == ["community.general"]
+    application.web.timeout = 300
+    application.call("POST", f"/repositories/{number}/approve", commit=read["commit"])
+    assert application.call("GET", "/repositories")[0]["needs"] == ["community.general 12.0.1"]
+
+    run = application.call("POST", f"/repositories/{number}/run", playbook="site.yml", hosts=[host])["id"]
+    for _ in range(200):
+        if docker(target, "cat /etc/lab.ini 2>/dev/null || true"):
+            break
+        time.sleep(0.1)
+    time.sleep(1.5)   # inside the long task
+    application.call("POST", f"/runs/{run}/stop")
+    done = application.follow(run)
+    assert done["status"] == "stopped" and done["hosts"][0]["message"] == "Stopped between two tasks.", done
+    assert "a = a hidden value" in docker(target, "cat /etc/lab.ini")
+    assert docker(target, "ls /etc/lab-too-far 2>/dev/null || echo none") == "none"
+    assert done["hosts"][0]["steps"]["c1"]["seconds"] > 5   # the long task was not cut

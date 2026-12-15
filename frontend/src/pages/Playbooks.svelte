@@ -1,7 +1,9 @@
 <script>
   import { api, app, go, refresh, t, when } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
-  const empty = { name: '', url: '', branch: '', login: '', secret: '' };
+  const empty = { id: 0, name: '', url: '', branch: '', login: '', secret: '', vault: '', key_id: null, host_key: '', fingerprint: '' };
+  let keys = $state([]);
+  const ssh = $derived(form && /^(ssh:\/\/|[^/\s:]+@[^/\s:]+:)/.test(form.url.trim()));
   let saved = $state(null), form = $state(null), error = $state(''), busy = $state(false), deleting = $state(null);
   let review = $state(null), running = $state(null);
   const hosts = $derived((app.hosts ?? []).filter((h) => !h.is_self));
@@ -12,10 +14,16 @@
     busy = false;
   }
   const load = async () => { saved = await api('GET', '/repositories'); };
-  act(load);
+  act(async () => { await load(); keys = await api('GET', '/keys'); });
+  const edit = (r) => { form = r ? { ...empty, ...$state.snapshot(r), secret: '', vault: '' } : { ...empty, key_id: keys[0]?.id ?? null }; };
+  const identify = () => act(async () => { const found = await api('POST', '/repositories/scan', { url: form.url }); form.host_key = found.host_key; form.fingerprint = found.fingerprint; });
+  const withSnapshots = $derived(running?.hosts.some((id) => hosts.find((h) => h.id === id)?.integration_id));
   const open = async (r) => { review = null; const read = await api('GET', `/repositories/${r.id}/changes`); review = { ...read, id: r.id, first: !r.approved }; };
   const add = (e) => { e.preventDefault(); act(async () => {
-    const { id } = await api('POST', '/repositories', $state.snapshot(form));
+    const { name, url, branch, login, secret, vault, key_id, host_key } = $state.snapshot(form);
+    const common = { name, login, key_id: ssh ? key_id : null, secret: secret || null, vault: vault || null };
+    if (form.id) { await api('PUT', '/repositories/' + form.id, common); form = null; await load(); return; }
+    const { id } = await api('POST', '/repositories', { ...common, url, branch, host_key: ssh ? host_key : '' });
     form = null; await load(); await open(saved.find((r) => r.id === id));
   }); };
   const check = (r) => act(async () => {
@@ -27,23 +35,32 @@
     try { await api('POST', `/repositories/${review.id}/approve`, { commit: review.commit }); review = null; } finally { await load(); }
   });
   const run = (e) => { e.preventDefault(); act(async () => {
-    const { id } = await api('POST', `/repositories/${running.id}/run`, { playbook: running.path, hosts: $state.snapshot(running.hosts), check: running.check });
+    const { id } = await api('POST', `/repositories/${running.id}/run`, { playbook: running.path, hosts: $state.snapshot(running.hosts), check: running.check, snapshot: running.snapshot && !!withSnapshots });
     refresh().catch(() => {}); go('/runs/' + id);
   }); };
   const colour = (line) => (/^\+(?!\+\+)/.test(line) ? 'added' : /^-(?!--)/.test(line) ? 'removed' : /^diff /.test(line) ? 'file' : '');
 </script>
 
-<div class="bar"><p><span>{t('playbooks')}</span></p><button class="btn" onclick={() => (form = form ? null : { ...empty })}>{form ? t('cancel') : t('add_repository')}</button></div>
+<div class="bar"><p><span>{t('playbooks')}</span></p><button class="btn" onclick={() => (form ? (form = null) : edit())}>{form ? t('cancel') : t('add_repository')}</button></div>
 <div class="grid">
   {#if form}
     <form class="form pad" onsubmit={add}>
       <p>{t('trust_repository')}</p>
       <label><span>{t('name')}</span><input bind:value={form.name} required maxlength="64" autocomplete="off"></label>
-      <label><span>{t('repository_url')}</span><input bind:value={form.url} required type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://git.example.com/team/playbooks.git"></label>
-      <label><span>{t('branch')}</span><input bind:value={form.branch} maxlength="200" autocomplete="off" spellcheck="false"><span class="hint">{t('branch_hint')}</span></label>
+      <label><span>{t('repository_url')}</span><input bind:value={form.url} required disabled={!!form.id} maxlength="500" oninput={() => (form.host_key = form.fingerprint = '')} autocomplete="off" spellcheck="false" placeholder="https://git.example.com/team/playbooks.git"></label>
+      <label><span>{t('branch')}</span><input bind:value={form.branch} disabled={!!form.id} maxlength="200" autocomplete="off" spellcheck="false"><span class="hint">{t('branch_hint')}</span></label>
+      {#if ssh}
+        <label><span>{t('git_key')}</span><select bind:value={form.key_id} required>{#each keys as k (k.id)}<option value={k.id}>{k.name}</option>{/each}</select><span class="hint">{t('git_key_hint')}</span></label>
+        {#if !form.id}
+          {#if form.fingerprint}<code class="code">{form.fingerprint}</code><p class="hint">{t('git_identity_hint')}</p>{/if}
+          <div class="buttons"><button type="button" class="btn" disabled={busy} onclick={identify}>{t(form.fingerprint ? 'read_again' : 'read_identity')}</button></div>
+        {/if}
+      {:else}
       <label><span>{t('git_login')}</span><input bind:value={form.login} maxlength="100" autocomplete="off" spellcheck="false"></label>
-      <label><span>{t('git_token')}</span><input bind:value={form.secret} type="password" autocomplete="new-password"><span class="hint">{t('git_token_hint')}</span></label>
-      <div class="buttons"><button class="btn main" disabled={busy}>{busy ? t('loading') : t('save')}</button></div>
+      <label><span>{t('git_token')}</span><input bind:value={form.secret} type="password" autocomplete="new-password"><span class="hint">{t(form.has_secret ? 'saved_blank' : 'git_token_hint')}</span></label>
+      {/if}
+      <label><span>{t('vault_password')}</span><input bind:value={form.vault} type="password" autocomplete="new-password"><span class="hint">{t(form.has_vault ? 'saved_blank' : 'vault_hint')}</span></label>
+      <div class="buttons"><button class="btn main" disabled={busy || (ssh && !form.id && !form.host_key)}>{busy ? t('loading') : t('save')}</button></div>
     </form>
   {/if}
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
@@ -52,9 +69,10 @@
     <div class="group repo">
       <div><b>{r.name}</b><span title={r.url}>{r.url}{r.branch && `, ${r.branch}`}</span></div>
       {#if r.latest !== r.approved && review?.id !== r.id}<button class="btn main" disabled={busy} onclick={() => act(() => open(r))}>{t('review_changes')}</button>{/if}
+      <button class="btn" onclick={() => edit(r)}>{t('edit')}</button>
       <button class="btn" disabled={busy} onclick={() => check(r)}>{t('look_for_changes')}</button>
       <button class="btn red" onclick={() => (deleting = r)}>{t('delete')}</button>
-      <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {t('looked', when(r.checked))}</p>
+      <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {r.needs.length ? t('comes_with', r.needs.join(', ')) : ''} {t('looked', when(r.checked))}</p>
     </div>
     {#if review?.id === r.id}
       <section class="pad review">
@@ -63,20 +81,24 @@
         {#if review.truncated}<p class="error">{t('diff_cut')}</p>{/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <pre tabindex="0" aria-label={t('review_changes')}>{#each review.diff.split('\n') as line}<span class={colour(line)}>{line + '\n'}</span>{/each}</pre>
+        {#if review.needs.length}<p>{t('review_needs', review.needs.join(', '))}</p>{/if}
         <p>{t('approve_warning')}</p>
-        <div class="buttons"><button class="btn main" disabled={busy} onclick={approve}>{t('approve')}</button><button class="btn" onclick={() => (review = null)}>{t('close')}</button></div>
+        <div class="buttons"><button class="btn main" disabled={busy} onclick={approve}>{t(busy ? 'loading' : 'approve')}</button><button class="btn" onclick={() => (review = null)}>{t('close')}</button></div>
       </section>
     {/if}
     {#if r.approved && !r.playbooks.length}<p class="none">{t('no_playbooks')}</p>{/if}
     {#each r.playbooks as path}
-      <div class="row"><span>{path}</span><button class="btn" onclick={() => (running = running?.id === r.id && running.path === path ? null : { id: r.id, path, hosts: [], check: true })}>{t('run_it')}</button></div>
+      <div class="row"><span>{path}</span><button class="btn" onclick={() => (running = running?.id === r.id && running.path === path ? null : { id: r.id, path, hosts: [], check: true, snapshot: true })}>{t('run_it')}</button></div>
       {#if running?.id === r.id && running.path === path}
         <form class="form pad" onsubmit={run}>
           <fieldset><legend>{t('which_hosts')}</legend>{#each hosts as h (h.id)}<label class="check" title={h.tags.join(', ')}><input type="checkbox" value={h.id} bind:group={running.hosts} disabled={h.busy}>{h.name}</label>{/each}</fieldset>
           <p class="hint">{t('groups_hint')}</p>
           <label class="check"><input type="checkbox" bind:checked={running.check}>{t('simulate')}</label>
           <p class="hint">{t('simulate_hint')}</p>
-          {#if !running.check}<p>{t('no_snapshot_playbook')}</p>{/if}
+          {#if !running.check}
+            {#if withSnapshots}<label class="check"><input type="checkbox" bind:checked={running.snapshot}>{t('snapshot_first')}</label>{/if}
+            {#if !withSnapshots || !running.snapshot}<p>{t('no_snapshot_playbook')}</p>{/if}
+          {/if}
           <div class="buttons"><button class="btn main" disabled={busy || !running.hosts.length}>{t(running.check ? 'simulate_now' : 'run_it')}</button></div>
         </form>
       {/if}

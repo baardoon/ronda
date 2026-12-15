@@ -156,7 +156,10 @@ class Retry(Body):
 class ScheduleBody(Body):
     name: Text
     enabled: bool = True
-    kind: Literal["search", "update"]
+    kind: Literal["search", "update", "playbook"]
+    repository_id: int | None = None
+    playbook: str = Field("", max_length=500)
+    snapshot: bool = False
     days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)   # 0 is Monday
     time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
     timezone: Annotated[str, must(lambda name: name in available_timezones())]
@@ -173,13 +176,25 @@ class ChannelBody(Body):
     wanted: Literal["problems", "changes", "always"] = "problems"
 
 
-class RepositoryBody(Body):
+GitSecret = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000), must(str.isprintable)]
+
+
+class RepositoryEdit(Body):
     name: Text
+    login: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100), must(str.isprintable)] = ""
+    secret: GitSecret | None = None          # None: leave as it is
+    vault: GitSecret | None = None
+    key_id: int | None = None
+
+
+class GitUrl(Body):
     url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500), must(repositories.valid_url)]
+
+
+class RepositoryBody(RepositoryEdit, GitUrl):
     branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200),
                       must(lambda name: not name or repositories.BRANCH.match(name))] = ""
-    login: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100), must(str.isprintable)] = ""
-    secret: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000), must(str.isprintable)] = ""
+    host_key: Annotated[str, Field(max_length=2000), must(lambda key: not key or fleet.HOST_KEY.match(key))] = ""
 
 
 class Approval(Body):
@@ -190,6 +205,7 @@ class NewPlaybookRun(Body):
     playbook: str = Field(max_length=500)
     hosts: list[int] = Field(min_length=1, max_length=1000)
     check: bool = False
+    snapshot: bool = False
 
 
 class BotToken(Body):
@@ -336,7 +352,7 @@ async def delete_key(key_id: int, user: User, request: Request):
     key = db.one("SELECT name FROM keys WHERE id = ?", key_id)
     if not key:
         raise Problem(404, "not_found")
-    if db.one("SELECT 1 FROM hosts WHERE key_id = ?", key_id):
+    if db.one("SELECT 1 FROM hosts WHERE key_id = ?1 UNION SELECT 1 FROM repositories WHERE key_id = ?1", key_id):
         raise Problem(409, "key_in_use")
     db.run("DELETE FROM keys WHERE id = ?", key_id)
     db.audit(user["name"], "key_deleted", key["name"])
@@ -608,8 +624,8 @@ async def get_run(run_id: str, request: Request):
 
 
 @private.post("/runs/{run_id}/stop")
-async def stop_run(run_id: str, user: User, request: Request):
-    request.app.state.manager.stop(run_id, user["name"])
+async def stop_run(run_id: str, user: User, request: Request, cut: bool = False):
+    request.app.state.manager.stop(run_id, user["name"], cut)
 
 
 @private.post("/runs/{run_id}/retry")
@@ -646,14 +662,36 @@ def repository_of(app, repository_id):
     row = app.db.one("SELECT * FROM repositories WHERE id = ?", repository_id)
     if not row:
         raise Problem(404, "not_found")
-    return row, app.manager.data_dir / "repositories" / row["folder"]
+    return row, app.manager.folder(row)
 
 
 @private.get("/repositories")
 async def list_repositories(request: Request):
-    rows = request.app.state.db.all("SELECT id, name, url, branch, latest, approved, playbooks, checked, error"
-                                    " FROM repositories ORDER BY name")
-    return [{**r, "playbooks": json.loads(r["playbooks"])} for r in rows]
+    rows = request.app.state.db.all(
+        "SELECT id, name, url, branch, login, key_id, latest, approved, playbooks, needs, checked, error,"
+        " secret IS NOT NULL AS has_secret, vault IS NOT NULL AS has_vault FROM repositories ORDER BY name")
+    return [{**r, "playbooks": json.loads(r["playbooks"]), "needs": json.loads(r["needs"]),
+             "has_secret": bool(r["has_secret"]), "has_vault": bool(r["has_vault"])} for r in rows]
+
+
+async def read_repository(app, folder, url, branch, login, secret, key_id, host_key):
+    key = ""
+    if repositories.ssh_server(url):
+        saved = app.db.one("SELECT private FROM keys WHERE id = ?", key_id)
+        if not saved:
+            raise Problem(400, "no_key")
+        if not host_key:
+            raise Problem(422, "invalid", field="host_key")
+        key = app.vault.decrypt(saved["private"])
+    return await asyncio.to_thread(repositories.fetch, folder, url, branch, login, secret, key, host_key)
+
+
+@private.post("/repositories/scan")
+async def scan_git_server(body: GitUrl):
+    server = repositories.ssh_server(body.url)
+    if not server:
+        raise Problem(422, "invalid", field="url")
+    return await scan_host(Scan(address=server[0], port=server[1]))
 
 
 @private.post("/repositories", status_code=201)
@@ -662,12 +700,12 @@ async def add_repository(body: RepositoryBody, user: User, request: Request):
     app, name = request.app.state, uuid.uuid4().hex
     if app.db.one("SELECT 1 FROM repositories WHERE name = ?", body.name):
         raise Problem(409, "name_taken")
-    folder = app.manager.data_dir / "repositories" / name
+    folder = app.manager.folder({"folder": name})
     try:
-        latest = await asyncio.to_thread(repositories.fetch, folder, body.url, body.branch, body.login, body.secret)
+        latest = await read_repository(app, folder, body.url, body.branch, body.login, body.secret or "", body.key_id, body.host_key)
         repository_id = app.db.insert(
-            "repositories", **body.model_dump(exclude={"secret"}), secret=app.vault.encrypt(body.secret),
-            folder=name, latest=latest, checked=time.time(), created=time.time())
+            "repositories", **body.model_dump(exclude={"secret", "vault"}), secret=app.vault.encrypt(body.secret),
+            vault=app.vault.encrypt(body.vault), folder=name, latest=latest, checked=time.time(), created=time.time())
     except BaseException:
         repositories.remove(folder)
         raise
@@ -675,13 +713,26 @@ async def add_repository(body: RepositoryBody, user: User, request: Request):
     return {"id": repository_id}
 
 
+@private.put("/repositories/{repository_id}")
+async def edit_repository(repository_id: int, body: RepositoryEdit, user: User, request: Request):
+    """The address stays: another one is another repository, with nothing approved."""
+    app = request.app.state
+    row, _ = repository_of(app, repository_id)
+    if repositories.ssh_server(row["url"]) and not app.db.one("SELECT 1 FROM keys WHERE id = ?", body.key_id):
+        raise Problem(400, "no_key")
+    values = {"name": body.name, "login": body.login, "key_id": body.key_id}
+    values.update({n: app.vault.encrypt(getattr(body, n)) for n in ("secret", "vault") if getattr(body, n) is not None})
+    app.db.update("repositories", repository_id, **values)
+    app.db.audit(user["name"], "repository_edited", body.name)
+
+
 @private.post("/repositories/{repository_id}/fetch")
 async def fetch_repository(repository_id: int, request: Request):
     app = request.app.state
     row, folder = repository_of(app, repository_id)
     try:
-        latest = await asyncio.to_thread(repositories.fetch, folder, row["url"], row["branch"], row["login"],
-                                         app.vault.decrypt(row["secret"]))
+        latest = await read_repository(app, folder, row["url"], row["branch"], row["login"], app.vault.decrypt(row["secret"]),
+                                       row["key_id"], row["host_key"])
     except UserError as error:
         app.db.update("repositories", repository_id, error=str(error), checked=time.time())
         raise
@@ -700,31 +751,49 @@ async def approve_repository(repository_id: int, body: Approval, user: User, req
     row, folder = repository_of(app, repository_id)
     if body.commit != row["latest"]:   # what the person read is no longer the last version
         raise Problem(409, "changed_since")
+    needs = app.manager.needs(row, body.commit)
     found = await asyncio.to_thread(repositories.playbooks, folder, body.commit)
+    installed = json.loads(row["needs"]) if row["approved"] == body.commit else \
+        await asyncio.to_thread(repositories.install, folder, body.commit, needs)
     await asyncio.to_thread(repositories.approve, folder, body.commit)
-    app.db.update("repositories", repository_id, approved=body.commit, playbooks=json.dumps(found))
+    app.db.update("repositories", repository_id, approved=body.commit, playbooks=json.dumps(found), needs=json.dumps(installed))
     app.db.audit(user["name"], "repository_approved", f"{row['name']}: {body.commit}")
+    if needs.parent.is_dir() and not app.manager.active:   # a run in progress may be using the previous ones
+        for old in needs.parent.iterdir():
+            if old != needs:
+                await asyncio.to_thread(repositories.remove, old)
 
 
 @private.post("/repositories/{repository_id}/run", status_code=201)
 async def run_playbook(repository_id: int, body: NewPlaybookRun, user: User, request: Request):
     app = request.app.state
     row, _ = repository_of(app, repository_id)
-    return {"id": app.manager.start_playbook(row, body.playbook, body.hosts, body.check, user["name"])}
+    return {"id": app.manager.start_playbook(row, body.playbook, body.hosts, body.check, user["name"], body.snapshot)}
 
 
 @private.delete("/repositories/{repository_id}")
 async def delete_repository(repository_id: int, user: User, request: Request):
     app = request.app.state
     row, folder = repository_of(app, repository_id)
+    if app.db.one("SELECT 1 FROM schedules WHERE repository_id = ?", repository_id):
+        raise Problem(409, "repository_in_use")
+    if app.manager.active:
+        raise Problem(409, "wait_for_runs")
     app.db.run("DELETE FROM repositories WHERE id = ?", repository_id)
     await asyncio.to_thread(repositories.remove, folder)
+    await asyncio.to_thread(repositories.remove, app.manager.needs(row, "x").parent)
     app.db.audit(user["name"], "repository_deleted", row["name"])
 
 
 # Schedules
 
-def schedule_values(body):
+def schedule_values(body, db):
+    if body.kind == "playbook":
+        saved = db.one("SELECT playbooks FROM repositories WHERE id = ?", body.repository_id)
+        if not saved or body.playbook not in json.loads(saved["playbooks"]):
+            raise Problem(422, "invalid", field="playbook")
+    else:
+        body.repository_id, body.playbook, body.snapshot = None, "", False
     if body.target == "tag" and not body.tag or body.target == "hosts" and not body.hosts:
         raise Problem(422, "no_target")
     days = sorted(set(body.days))
@@ -735,14 +804,14 @@ def schedule_values(body):
 @private.get("/schedules")
 async def list_schedules(request: Request):
     app = request.app.state
-    return [{**r, "enabled": bool(r["enabled"]), "days": json.loads(r["days"]), "hosts": json.loads(r["hosts"]),
+    return [{**r, "enabled": bool(r["enabled"]), "snapshot": bool(r["snapshot"]), "days": json.loads(r["days"]), "hosts": json.loads(r["hosts"]),
              "count": len(app.scheduler.targets(r))} for r in app.db.all("SELECT * FROM schedules ORDER BY name")]
 
 
 @private.post("/schedules", status_code=201)
 async def add_schedule(body: ScheduleBody, user: User, request: Request):
     db = request.app.state.db
-    schedule_id = db.insert("schedules", created=time.time(), **schedule_values(body))
+    schedule_id = db.insert("schedules", created=time.time(), **schedule_values(body, db))
     db.audit(user["name"], "schedule_saved", body.name)
     return {"id": schedule_id}
 
@@ -750,7 +819,7 @@ async def add_schedule(body: ScheduleBody, user: User, request: Request):
 @private.put("/schedules/{schedule_id}")
 async def edit_schedule(schedule_id: int, body: ScheduleBody, user: User, request: Request):
     db = request.app.state.db
-    if not db.update("schedules", schedule_id, **schedule_values(body)):
+    if not db.update("schedules", schedule_id, **schedule_values(body, db)):
         raise Problem(404, "not_found")
     db.audit(user["name"], "schedule_saved", body.name)
 

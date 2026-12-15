@@ -59,8 +59,10 @@ Without any platform, give the host a **backup command**, such as `restic backup
 **Playbooks** runs your own, from a Git repository and as they are. The tags of the
 hosts are the groups, and the columns are the plays and roles. Nothing new runs until
 you have seen the changes and approved that exact version. Add only repositories you
-trust: a playbook can also run code inside the application. Roles and collections that
-are not part of `ansible-core` must be in the repository.
+trust: a playbook can also run code inside the application. What its
+`requirements.yml` asks for is downloaded once, on approving, and stays the same for
+that version. It can take a snapshot first, run on a schedule, read encrypted files
+with the Ansible Vault password, and stop between two tasks.
 
 **Policies** say what is updated, whether the snapshot is required, when to reboot
 and whether a failed update goes back on its own. That last one is off by default,

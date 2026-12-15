@@ -221,23 +221,27 @@ class Engine:
         return StepResult("changed", data=data)
 
     def _snapshot(self, name):
-        host = self.hosts[name]
-        provider, ref = host.provider or self.provider, host.snapshot_ref or name
-        if host.snapshot == "never":
-            return StepResult("skipped", "Not wanted for this host.")
-        if not provider:
-            if host.snapshot == "always":
-                raise UserError("It must have a snapshot before updating, and no provider is configured.")
-            return StepResult("skipped", "No snapshot provider.")
-        created = datetime.now(UTC).isoformat(timespec="seconds")
-        try:
-            snapshot_id = provider.create(ref, f"update-{self.run.id}")
-        except Exception as error:
-            if self.settings.snapshot_required or host.snapshot == "always":
-                raise
-            return StepResult("skipped", f"Going on without snapshot: {error}")
-        return StepResult("changed", data={"snapshot": {
-            "id": snapshot_id, "ref": ref, "created": created, "provider": self.settings.snapshot_provider}})
+        return take_snapshot(self.settings, self.hosts[name], self.provider, self.run.id)
+
+
+def take_snapshot(settings, host, provider, run_id):
+    """Blocking. Skipped if there is none and it is not mandatory."""
+    provider, ref = host.provider or provider, host.snapshot_ref or host.name
+    if host.snapshot == "never":
+        return StepResult("skipped", "Not wanted for this host.")
+    if not provider:
+        if host.snapshot == "always":
+            raise UserError("It must have a snapshot before updating, and no provider is configured.")
+        return StepResult("skipped", "No snapshot provider.")
+    created = datetime.now(UTC).isoformat(timespec="seconds")
+    try:
+        snapshot_id = provider.create(ref, f"update-{run_id}")
+    except Exception as error:
+        if settings.snapshot_required or host.snapshot == "always":
+            raise
+        return StepResult("skipped", f"Going on without snapshot: {error}")
+    return StepResult("changed", data={"snapshot": {
+        "id": snapshot_id, "ref": ref, "created": created, "provider": settings.snapshot_provider}})
 
 
 def rollback(settings, host, run, provider=None):

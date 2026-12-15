@@ -106,14 +106,14 @@
 <div class="bar">
   <p><a href="#/runs">{t('runs')}</a> / <span>{id}</span></p>
   <button class="btn" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
-  {#if live}<button class="btn" disabled={!!run.reason} onclick={() => (meta.playbook ? (cutting = true) : stop())}>{t('stop')}</button>
+  {#if live}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>{#if meta.playbook && run.reason}<button class="btn red" onclick={() => (cutting = true)}>{t('cut_now')}</button>{/if}
   {:else if failed.length && !meta.playbook}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
 </div>
 {#if !run}<p class="none" class:error>{error || t('loading')}</p>{:else}
   <div class="head">
     <h1>{meta.playbook?.path ?? t('kind_' + meta.kind)}</h1>
     <div class="facts">
-      <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
+      <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : meta.playbook ? 'stopping_task' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
       <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {who(meta.user)}</span>
       {#if meta.playbook}<span>{meta.playbook.name}, {meta.playbook.commit.slice(0, 7)}</span>{#if meta.playbook.check}<span>{t('simulation')}</span>{/if}{/if}
       {#if lost}<span class="error">{t('offline')}</span>{/if}
@@ -168,14 +168,14 @@
           {#if listed}<p class="sub">{t('packages_n', packages.length)}</p><Packages {packages} />
           {:else if text}<p class="sub">{t('output')}</p><pre>{text}</pre>
           {:else if step.status === 'waiting'}<p class="sub">{!live || host.status === 'failed' ? t('not_reached') : host.status === 'running' ? t('waits_step') : host.critical ? t('waits_critical') : t('waits_slot')}</p>
-          {:else if step.status === 'skipped'}<p class="sub">{meta.playbook ? t('nothing_here') : sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
+          {:else if step.status === 'skipped'}<p class="sub">{meta.playbook && sel.step !== 'snapshot' ? t('nothing_here') : sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
         </div>
       </section>
     {/if}
   </div>
 {/if}
 {#if returning && snapshot}<Rollback host={saved} {snapshot} onclose={() => (returning = false)} />{/if}
-{#if cutting}<Dialog title={t('cut_title')} text={t('cut_text')} action={t('stop')} danger onconfirm={() => api('POST', `/runs/${id}/stop`)} onclose={() => (cutting = false)} />{/if}
+{#if cutting}<Dialog title={t('cut_title')} text={t('cut_text')} action={t('cut_now')} danger onconfirm={() => api('POST', `/runs/${id}/stop?cut=true`)} onclose={() => (cutting = false)} />{/if}
 
 <style>
   .matrix{grid-template-columns:minmax(110px,1.5fr) repeat(var(--n),minmax(var(--w),1fr));align-items:stretch}

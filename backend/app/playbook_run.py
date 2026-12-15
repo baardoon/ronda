@@ -2,6 +2,7 @@
 
 The columns are not known beforehand. They appear as it reaches each play or role."""
 import asyncio
+import configparser
 import contextlib
 import os
 import shlex
@@ -11,11 +12,15 @@ from pathlib import Path
 
 import ansible_runner
 
+from .engine import take_snapshot
+from .errors import UserError
 from .inventory import ansible_env
-from .runner import FILLER, _reason, safe_ssh
+from .runner import FILLER, StepResult, _reason, safe_ssh
 from .store import Busy, Redactor, Run, host_lock, new_run_id
 
 FACTS = ("gather_facts", "ansible.builtin.gather_facts")
+CALLBACKS = Path(__file__).with_name("callbacks")
+INTERRUPTED = 99   # the code of Ansible after Ctrl+C
 WORST = {"": 0, "skipped": 1, "ok": 2, "changed": 3, "failed": 4}
 
 
@@ -26,13 +31,24 @@ class Column:
         self.status, self.message, self.seconds, self.since = "", "", 0.0, 0.0
 
 
-def launch(settings, playbook, check, handle, cancelled):
+def search_paths(root, needs):
+    """Where the repository says, then the usual places, then what was downloaded for it."""
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    with contextlib.suppress(configparser.Error, UnicodeDecodeError):
+        config.read(root / "ansible.cfg")
+    found = {}
+    for kind, names in (("roles", ("roles_path",)), ("collections", ("collections_path", "collections_paths"))):
+        said = next((config["defaults"][n] for n in names if config.has_option("defaults", n)), "")
+        paths = [str(root / Path(p.strip()).expanduser()) for p in said.split(":") if p.strip()]
+        paths += [str(root / kind)] + ([str(Path(needs) / kind)] if needs else [])
+        found[f"ANSIBLE_{kind.upper()}_PATH"] = ":".join(paths)
+    return found
+
+
+def launch(settings, playbook, check, handle, cancelled, env):
     """Blocking: runs in a thread. Returns how ansible-runner ended and its code."""
     root = Path(settings.playbooks_dir)
-    env = {**ansible_env(), "ANSIBLE_RETRY_FILES_ENABLED": "False"}
-    if not (root / "ansible.cfg").exists():   # the usual places, if the repository does not say others
-        env["ANSIBLE_ROLES_PATH"] = str(root / "roles")
-        env["ANSIBLE_COLLECTIONS_PATH"] = str(root / "collections")
+    env = {**ansible_env(), "ANSIBLE_RETRY_FILES_ENABLED": "False", "ANSIBLE_CALLBACK_PLUGINS": str(CALLBACKS), **env}
     with tempfile.TemporaryDirectory(prefix="playbook-") as private, \
             tempfile.TemporaryDirectory(prefix="ssh-", ignore_cleanup_errors=True) as connections:
         run = ansible_runner.run(
@@ -46,30 +62,38 @@ def launch(settings, playbook, check, handle, cancelled):
 class PlaybookRun:
     """Offers what the manager uses of an Engine."""
 
-    def __init__(self, settings, hosts, playbook, check=False, launch=launch):
+    def __init__(self, settings, hosts, playbook, check=False, snapshot=False, needs=None, vault_file="",
+                 secrets=(), launch=launch):
         self.settings, self.playbook, self.check, self.launch = settings, playbook, check, launch
         self.hosts = {h.name: h for h in hosts}
         self.run = Run(settings.data_dir, new_run_id(settings.data_dir))
-        self.run.redact = Redactor({s for h in hosts for s in h.secrets})
+        self.run.redact = Redactor({s for h in hosts for s in h.secrets} | set(secrets))
+        self.snapshot = snapshot
+        self.stop_file = self.run.dir.resolve() / "stop"
+        self.env = {**search_paths(Path(settings.playbooks_dir), needs), "APP_STOP_FILE": str(self.stop_file),
+                    **({"ANSIBLE_VAULT_PASSWORD_FILE": vault_file} if vault_file else {})}
         self._names = list(self.hosts)
-        self.cancelled = self.stopping = False
+        self.cancelled = self.stopping = self.asked = False
         self.keys = {}                                   # (play, role) -> name of the column
         self.columns = {n: {} for n in self._names}      # host -> name of the column -> Column
         self.at = {}                                     # host -> column in progress
         self.failed = {}                                 # host -> column of its last failure
         self.seen, self.stats, self.other = set(), None, []
 
-    def stop(self, reason="user"):
-        """A playbook cannot be divided: a person cuts it short, but a shutdown waits for it."""
+    def stop(self, reason="user", cut=False):
+        """Between two tasks, or cut short if the person insists. A shutdown waits for the end."""
         if not self.stopping:
             self.stopping = True
             self.run.emit("run_stopping", reason=reason)
         if reason == "user":
-            self.cancelled = True
+            self.asked = True
+            self.stop_file.touch()
+            self.cancelled = self.cancelled or cut
 
     async def execute(self):
         with self.run.lock():
-            self.run.emit("run_started", settings={**self.settings.to_dict(), "playbook": self.playbook}, steps=[],
+            self.run.emit("run_started", settings={**self.settings.to_dict(), "playbook": self.playbook},
+                          steps=["snapshot"] if self.snapshot else [],
                           hosts=[{"name": h.name, "critical": h.critical} for h in self.hosts.values()])
             try:
                 with contextlib.ExitStack() as locks:
@@ -77,11 +101,36 @@ class PlaybookRun:
                         locks.enter_context(host_lock(self.settings.data_dir, host))
                     for name in self._names:
                         self.run.emit("host_started", host=name)
-                    await self._launch()
+                    if not self.snapshot or await self._snapshots():
+                        await self._launch()
             except Busy as error:
                 self.other.append(str(error))
                 self._end("failed", 1)
         return self.run.state
+
+    async def _snapshots(self):
+        """All of them before anything changes. If one that is mandatory fails, nothing runs."""
+        limit, failed = asyncio.Semaphore(self.settings.parallel), {}
+
+        async def one(name):
+            async with limit:
+                self.run.emit("step_started", host=name, step="snapshot")
+                begin = time.monotonic()
+                try:
+                    result = await asyncio.to_thread(take_snapshot, self.settings, self.hosts[name], None, self.run.id)
+                except Exception as error:
+                    failed[name] = str(error) if isinstance(error, UserError) else f"{type(error).__name__}: {error}"
+                    result = StepResult("failed", failed[name])
+                self.run.emit("step_finished", host=name, step="snapshot", status=result.status, message=result.message,
+                              seconds=round(time.monotonic() - begin, 1), data=result.data)
+        await asyncio.gather(*map(one, self._names))
+        if not failed and not self.asked:
+            return True
+        for name in self._names:
+            self.run.emit("host_finished", host=name, status="failed" if name in failed else "not_started",
+                          message=failed.get(name, ""))
+        self.run.emit("run_finished", status="failed" if failed else "stopped")
+        return False
 
     async def _launch(self):
         loop = asyncio.get_running_loop()
@@ -91,7 +140,9 @@ class PlaybookRun:
             return False
         try:
             status, code = await asyncio.to_thread(
-                self.launch, self.settings, self.playbook, self.check, handle, lambda: self.cancelled)
+                self.launch, self.settings, self.playbook, self.check, handle, lambda: self.cancelled, self.env)
+            if self.asked and code == INTERRUPTED:
+                status = "canceled"
         except Exception as error:   # nothing may leave the hosts without an end
             self.other.append(f"{type(error).__name__}: {error}")
             status, code = "failed", 1
@@ -194,7 +245,8 @@ class PlaybookRun:
             if host in bad or (not known and message):
                 end = "failed"
             elif status == "canceled":
-                end, message = "interrupted", "Cut short by a person."
+                end = "interrupted"
+                message = "Cut short by a person." if self.cancelled else "Stopped between two tasks."
             elif outside and (not known or not columns):
                 end, message = "failed", reason
                 if not columns:
@@ -209,6 +261,7 @@ class PlaybookRun:
                 end = "changed" if "changed" in states else "ok"
             self.run.emit("host_finished", host=host, status=end, message=message)
         self.run.emit("run_finished", status="stopped" if status == "canceled" else "failed" if outside or bad else "ok")
+        self.stop_file.unlink(missing_ok=True)
 
     def _reason(self, status, code):
         if status == "timeout":

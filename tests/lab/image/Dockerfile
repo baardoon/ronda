@@ -13,7 +13,7 @@ FROM ${BASE}
 ARG ACCESS=root
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      systemd systemd-sysv openssh-server python3 $([ "$ACCESS" = sudo ] && echo sudo) \
+      systemd systemd-sysv openssh-server python3 git $([ "$ACCESS" = sudo ] && echo sudo) \
  && rm -f /etc/ssh/ssh_host_*
 COPY --from=packages /repo /srv/repo
 COPY setup.sh /tmp/setup.sh

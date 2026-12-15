@@ -68,7 +68,12 @@ class Scheduler:
         free = [h for h in hosts if h["name"] not in busy]
         if not free:
             return None, "busy"
-        run_id = self.manager.start(schedule["kind"], [h["id"] for h in free], f"schedule:{schedule['name']}")
+        ids, user = [h["id"] for h in free], f"schedule:{schedule['name']}"
+        if schedule["kind"] == "playbook":   # the version approved by now, whichever it was when it was scheduled
+            repository = self.db.one("SELECT * FROM repositories WHERE id = ?", schedule["repository_id"])
+            run_id = self.manager.start_playbook(repository, schedule["playbook"], ids, False, user, bool(schedule["snapshot"]))
+        else:
+            run_id = self.manager.start(schedule["kind"], ids, user)
         left_out = [h["name"] for h in hosts if h["name"] in busy]
         return run_id, f"busy: {', '.join(left_out)}" if left_out else ""
 
