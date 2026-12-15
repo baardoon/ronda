@@ -4,7 +4,7 @@ import json
 import pytest
 from helpers import FakeSteps
 
-import apt_pending
+import packages as package_manager
 import stale_services
 from app import view
 from app.config import load_settings
@@ -139,7 +139,7 @@ Inst tzdata [2025b] (2025c Ubuntu:26.04/resolute-updates [all])
 Inst new-kernel (6.12 Ubuntu:26.04/resolute-security [amd64])
 Conf openssl (3.5.4-2 Debian-Security:13/stable-security [amd64])
 """
-    packages, removals = apt_pending.parse(text)
+    packages, removals = package_manager.Apt.parse(text)
     assert removals == ["old-lib"]
     assert [(p["name"], p["current"], p["candidate"], p["security"]) for p in packages] == [
         ("openssl", "3.5.4-1", "3.5.4-2", True), ("curl", "8.1", "8.2", True),

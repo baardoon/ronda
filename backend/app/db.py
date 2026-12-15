@@ -71,6 +71,7 @@ MIGRATIONS = [
     INSERT INTO channels SELECT id, 'webhook', name, '{}', url, server, wanted, language, sent, error, created FROM webhooks;
     DROP TABLE webhooks;
     """,
+    "ALTER TABLE hosts ADD COLUMN backup TEXT NOT NULL DEFAULT '';",
 ]
 
 

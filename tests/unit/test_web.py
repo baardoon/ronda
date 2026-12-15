@@ -349,3 +349,15 @@ def test_migrations_keep_a_copy(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:1])
     with pytest.raises(RuntimeError, match="newer"):
         database.Database(path)
+
+
+def test_a_failed_backup_stops_the_update(web):
+    client = web(FakeSteps(fail={("web1", "backup")}))
+    sign_up(client)
+    ids = [add(client, "web1", backup="restic backup /etc"), add(client, "web2", address="192.0.2.2")]
+    run = finish(client, start(client, "update", *ids))
+    hosts = {h["name"]: h for h in run["hosts"]}
+    assert run["steps"][:3] == ["check_before", "search", "backup"]
+    assert hosts["web1"]["status"] == "failed" and hosts["web1"]["steps"]["upgrade"]["status"] == "waiting"
+    assert hosts["web2"]["status"] == "changed" and hosts["web2"]["steps"]["backup"]["status"] == "skipped"
+    assert client.post("/api/hosts", json=host(client, "web3", backup="a\nb")).status_code == 422

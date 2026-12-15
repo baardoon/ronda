@@ -106,6 +106,6 @@ def _reason(res, kind):
     stderr = str(res.get("stderr") or "").strip().splitlines()
     if kind == "runner_on_unreachable":
         return f"Cannot connect. {message}"
-    if message in ("", "non-zero return code") and stderr:
+    if (not message or "non-zero return code" in message) and stderr:
         return stderr[-1]
     return message or "Failed. See the output."

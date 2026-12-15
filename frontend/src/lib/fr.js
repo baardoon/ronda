@@ -55,6 +55,9 @@ export const fr = {
   e_policy_in_use: 'Une machine utilise cette politique.', e_integration_in_use: 'Une machine utilise cette intégration.', e_secret_again: "Écrivez à nouveau le secret : le serveur n'est pas le même.",
   e_no_guest: "Choisissez de quelle machine il s'agit.", e_wrong_confirmation: "Le nom n'est pas le même.", f_exclude: 'paquets exclus',
 
+  backup: 'Commande de sauvegarde (facultatif)', backup_hint: "Elle s'exécute sur le serveur en root avant la mise à jour. Si elle échoue, rien n'est mis à jour. N'y écrivez pas de mots de passe.",
+  step_backup: 'Sauvegarde', long_backup: 'Sauvegarder', no_backup: "Cette machine n'a pas de commande de sauvegarde.", f_backup: 'commande de sauvegarde',
+
   schedules: 'Planifications', add_schedule: 'Ajouter une planification', no_schedules: "Recherche ou met à jour toute seule, les jours et à l'heure de votre choix.",
   what_runs: "Ce qu'elle fait", days: 'Jours', time: 'Heure', timezone: 'Fuseau horaire', which_hosts: 'Machines', target_all: 'Toutes, y compris celles ajoutées plus tard', target_tag: 'Celles qui ont une étiquette', target_hosts: 'Seulement celles-ci', tag: 'Étiquette',
   active: 'Active', paused: 'En pause', next_run: 'Prochaine : {0}', every_day: 'tous les jours',

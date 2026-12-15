@@ -6,8 +6,8 @@ from fake_pve import TOKEN, FakePVE
 from helpers import FakeProvider, FakeSteps, make_hosts
 from test_web import add, client, finish, host, web  # noqa: F401
 
-import apt_pending
 import health_check
+import packages
 from app import manager as manager_module
 from app.engine import Engine
 from app.errors import UserError
@@ -275,7 +275,7 @@ def start_run(client, kind, *ids):
 def test_choosing_packages():
     p = [{"name": n, "current": c, "candidate": "2", "security": s} for n, c, s in
          (("a", "1", True), ("b", "1", False), ("linux-image-6", "1", True), ("new", "", False))]
-    names = lambda *args: ([x["name"] for x in apt_pending.choose(p, *args)[0]], apt_pending.choose(p, *args)[1])  # noqa: E731
+    names = lambda *args: ([x["name"] for x in packages.choose(p, *args)[0]], packages.choose(p, *args)[1])  # noqa: E731
     assert names(False, ["linux-image-*"]) == (["a", "b"], ["linux-image-6"])
     assert names(True, []) == (["a", "linux-image-6"], ["b", "new"])
 

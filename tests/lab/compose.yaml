@@ -33,6 +33,16 @@ services:
     hostname: ubuntu-broken
     build: {context: image, args: {BASE: "ubuntu:24.04", ACCESS: root}}
     environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}", LAB_BREAK_V2: "1"}
+  fedora-root:
+    <<: *host
+    hostname: fedora-root
+    build: {context: image, dockerfile: Dockerfile.rpm, args: {BASE: "fedora:45", ACCESS: root}}
+    environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"}
+  rocky-sudo:
+    <<: *host
+    hostname: rocky-sudo
+    build: {context: image, dockerfile: Dockerfile.rpm, args: {BASE: "rockylinux/rockylinux:9", ACCESS: sudo}}
+    environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}"}
 
 networks:
   lab: {}

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from .errors import UserError
 from .runner import AnsibleStep, StepResult
 from .snapshots import get_provider
-from .state import DONE, RETRYABLE, ROLLBACK, STEPS
+from .state import DONE, RETRYABLE, BACKUP, ROLLBACK, STEPS
 from .store import Busy, Redactor, Run, host_lock, new_run_id
 
 
@@ -32,6 +32,9 @@ class Engine:
     def start(cls, settings, hosts, steps=STEPS, **kwargs):
         """`steps` can be others, such as only searching, or going back."""
         get_provider(settings)  # fail before creating anything
+        if "upgrade" in steps and any(h.backup for h in hosts):
+            place = steps.index("search") + 1
+            steps = (*steps[:place], BACKUP, *steps[place:])
         if STEPS[-1] in steps and any(h.auto_rollback for h in hosts):
             steps = (*steps, ROLLBACK)
         engine = cls(settings, hosts, Run(settings.data_dir, new_run_id(settings.data_dir)), **kwargs)
@@ -172,8 +175,10 @@ class Engine:
         return self.hosts[name].auto_rollback and touched and bool(state.snapshot)
 
     async def _step(self, name, state, step):
-        if step in ("snapshot", "upgrade", "restart") and state.nothing_pending:
+        if step in (BACKUP, "snapshot", "upgrade", "restart") and state.nothing_pending:
             return StepResult("skipped", "Nothing to update.")
+        if step == BACKUP and not self.hosts[name].backup:
+            return StepResult("skipped", "This host has no backup command.")
         loop = asyncio.get_running_loop()
         if step == "snapshot":
             return await loop.run_in_executor(self._pool, self._snapshot, name)

@@ -1,0 +1,8 @@
+# If it fails, the host is not updated.
+- name: Run the backup command of the host
+  ansible.builtin.shell:
+    cmd: "{{ update_backup }}"
+  when:
+    - update_backup | length > 0
+    # Known only when the steps run one after another, without the application.
+    - update_pending is not defined or (update_pending.packages + update_pending.removals) | length > 0

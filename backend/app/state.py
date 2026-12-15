@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 STEPS = ("check_before", "search", "snapshot", "upgrade", "restart", "check_after")
 # Not part of a normal update: at the end if it can go back on its own, or a run by itself.
 ROLLBACK = "rollback"
-ALL_STEPS = (*STEPS, ROLLBACK)
+BACKUP = "backup"       # only if some host has a command for it
+ALL_STEPS = (*STEPS, BACKUP, ROLLBACK)
 DONE = ("ok", "changed", "skipped")
 RETRYABLE = ("failed", "interrupted", "not_started")
 

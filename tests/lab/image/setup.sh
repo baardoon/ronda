@@ -4,6 +4,7 @@ set -eu
 access=$1
 
 # Only the local repository stays enabled: the lab is repeatable and works offline.
+if command -v apt-get > /dev/null; then
 rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/* /var/lib/apt/lists/*
 cat > /etc/apt/sources.list <<EOF
 deb [trusted=yes] file:/srv/repo stable main
@@ -11,6 +12,18 @@ deb [trusted=yes] file:/srv/repo stable-security main
 EOF
 apt-get update
 apt-get install -y lab-app=1.0 lab-lib=1.0
+else
+rm -rf /etc/yum.repos.d/* /usr/share/dnf5/repos.d/* /var/cache/dnf /var/cache/libdnf5
+cat > /etc/yum.repos.d/lab.repo <<EOF
+[lab]
+name=lab
+baseurl=file:///srv/repo
+gpgcheck=0
+EOF
+dnf -y -q install lab-app-1.0 lab-lib-1.0
+systemctl set-default multi-user.target
+systemctl enable sshd
+fi
 
 # A local edit of a packaged file. Updates must keep it.
 echo "# edited by the administrator" >> /etc/lab-app.conf
@@ -46,7 +59,7 @@ cat > /etc/systemd/system/lab-access.service <<EOF
 [Unit]
 DefaultDependencies=no
 After=local-fs.target
-Before=sockets.target ssh.service ssh.socket
+Before=sockets.target ssh.service ssh.socket sshd.service sshd-keygen.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
@@ -56,4 +69,4 @@ WantedBy=sysinit.target
 EOF
 [ "$access" = root ] || useradd -m -s /bin/bash ops
 systemctl enable lab-access lab-app
-systemctl mask apt-daily.timer apt-daily-upgrade.timer
+systemctl mask apt-daily.timer apt-daily-upgrade.timer dnf-makecache.timer

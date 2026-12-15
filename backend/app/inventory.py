@@ -25,6 +25,7 @@ class Host:
     snapshot: str = "available"     # available: if it has a provider | always | never
     snapshot_ref: str = ""          # how the provider calls it; by default, its name
     auto_rollback: bool = False
+    backup: str = ""                # command that must work before updating
     provider: object = None         # instead of the one in the settings
     restore: dict | None = None     # snapshot to return to, when that is what the run does
 
@@ -77,6 +78,7 @@ def parse_inventory(names, variables):
             snapshot=snapshot,
             snapshot_ref=str(v.get("update_snapshot_ref", "")),
             auto_rollback=_true(v.get("update_auto_rollback")),
+            backup=str(v.get("update_backup") or "").strip(),
             critical=_true(v.get("update_critical")),
             is_self=local or _true(v.get("update_self")),
             # The same private address can exist behind two jump hosts.

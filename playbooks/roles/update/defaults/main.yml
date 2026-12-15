@@ -17,6 +17,10 @@ update_min_free_mb: {/: 500, /boot: 100}
 # Seconds to wait for another package manager to finish.
 update_lock_timeout: 60
 
+# Command that backs up the host, run on it as root when there is something to
+# update. If it fails, the host is not updated: restic backup /etc /srv
+update_backup: ""
+
 # Only packages from a security repository.
 update_security_only: false
 

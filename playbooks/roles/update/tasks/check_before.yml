@@ -1,12 +1,13 @@
 - name: Check that the system is supported
   ansible.builtin.assert:
-    that: ansible_facts.pkg_mgr == 'apt' and ansible_facts.service_mgr == 'systemd'
+    that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5'] and ansible_facts.service_mgr == 'systemd'
     fail_msg: >-
-      {{ ansible_facts.distribution }} is not supported yet: it needs APT and systemd.
+      {{ ansible_facts.distribution }} is not supported yet: it needs APT or DNF, and systemd.
     quiet: true
 
 - name: Check free space and the package manager
-  apt_ready:
+  packages:
+    action: ready
     min_free_mb: "{{ update_min_free_mb }}"
     lock_timeout: "{{ update_lock_timeout }}"
 

@@ -5,7 +5,7 @@ import time
 
 from .state import ALL_STEPS
 
-TITLES = {"check_before": "Check", "search": "Search", "snapshot": "Snapshot",
+TITLES = {"check_before": "Check", "search": "Search", "backup": "Backup", "snapshot": "Snapshot",
           "upgrade": "Upgrade", "restart": "Restart", "check_after": "Verify", "rollback": "Go back"}
 # The symbol alone is enough: colour only reinforces it.
 SYMBOLS = {"waiting": "·", "running": "▸", "ok": "✓", "changed": "●", "skipped": "–",

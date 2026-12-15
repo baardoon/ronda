@@ -1,0 +1,9 @@
+- name: Back up
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Back up
+      ansible.builtin.include_role:
+        name: update
+        tasks_from: backup

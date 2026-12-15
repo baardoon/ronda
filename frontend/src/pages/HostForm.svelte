@@ -4,7 +4,7 @@
   let { id = null } = $props();
   let keys = $state([]), error = $state(''), busy = $state(''), found = $state(null), failed = $state('');
   let savedId = $state(id), hadPassword = $state(false), savedKey = $state('');
-  let host = $state({ name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '' });
+  let host = $state({ name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
   let policies = $state([]), integrations = $state([]), guests = $state([]);
   let tags = $state(''), sudo = $state(''), removeSudo = $state(false), accepted = $state(false);
 
@@ -137,6 +137,7 @@
           {#if host.snapshot_ref && !guests.some((g) => g.ref === host.snapshot_ref)}<option value={host.snapshot_ref}>{host.snapshot_ref}</option>{/if}
           {#each guests as g (g.ref)}<option value={g.ref}>{g.name}, {g.detail}</option>{/each}</select><span class="hint">{t('guest_hint')}</span></label>{/if}
       {:else}<p class="hint">{t('recovery_hint')} <a class="link" href="#/integrations">{t('integrations')}</a></p>{/if}
+      <label><span>{t('backup')}</span><input bind:value={host.backup} maxlength="1000" autocomplete="off" spellcheck="false" placeholder="restic backup /etc /srv"><span class="hint">{t('backup_hint')}</span></label>
       <label><span>{t('policy')}</span><select value={host.policy_id ?? 1} onchange={(e) => (host.policy_id = +e.target.value)}>{#each policies as p}<option value={p.id}>{p.id === 1 && p.name === 'Default' ? t('default_policy') : p.name}</option>{/each}</select></label>
     </section>
     <section>

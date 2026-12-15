@@ -1,5 +1,6 @@
 - name: Search for updates
-  apt_pending:
+  packages:
+    action: pending
     lock_timeout: "{{ update_lock_timeout }}"
     security_only: "{{ update_security_only }}"
     exclude: "{{ update_exclude }}"

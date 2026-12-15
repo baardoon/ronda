@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test hosts in containers. Needs Docker with Compose, Python and ssh-keygen.
 
-  lab up      build and start four hosts, all with updates pending
+  lab up      build and start the hosts, all with updates pending
   lab reset   same, but starting again from clean hosts (also for one: lab reset HOST)
   lab down    remove the hosts, their network and the generated keys
 """
@@ -16,7 +16,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".state"
-USERS = {"debian-root": "root", "debian-sudo": "ops", "ubuntu-sudo": "ops", "ubuntu-broken": "root"}
+USERS = {"debian-root": "root", "debian-sudo": "ops", "ubuntu-sudo": "ops", "ubuntu-broken": "root",
+         "fedora-root": "root", "rocky-sudo": "ops"}
 
 
 def compose(*args, capture=False):

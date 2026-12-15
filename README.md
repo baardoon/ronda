@@ -7,7 +7,7 @@ For each host: check that it is healthy, search for updates, take a snapshot,
 upgrade, restart the services that need it, and check again. A host that fails
 does not affect the others.
 
-> **Status: 0.4.** Debian and Ubuntu are supported. Snapshots need Proxmox VE, and
+> **Status: 0.4.** Debian, Ubuntu, Fedora and Rocky Linux are supported. Snapshots need Proxmox VE, and
 > that integration has only been tested against a simulated server so far.
 
 In English, Spanish and French.
@@ -52,6 +52,9 @@ saved SSH keys cannot be recovered.
 With the platform of your servers connected in **Integrations**, a snapshot is taken
 before each update, and you can return to it from the web. It is optional: see
 [Proxmox VE](docs/proxmox.md).
+
+Without any platform, give the host a **backup command**, such as `restic backup /etc
+/srv`. It runs when there is something to update and, if it fails, nothing is touched.
 
 **Policies** say what is updated, whether the snapshot is required, when to reboot
 and whether a failed update goes back on its own. That last one is off by default,
@@ -122,6 +125,7 @@ Set them in the inventory, for a host or a group. Defaults are in
 | Variable | Meaning |
 |---|---|
 | `update_checks` | How to know that the host works: `service`, `tcp`, `http` or `container`. **Without checks, only SSH and APT are verified** |
+| `update_backup` | Command that backs up the host before updating. If it fails, it is not updated |
 | `update_security_only` | Only packages from a security repository |
 | `update_exclude` | Packages left as they are. Accepts wildcards |
 | `update_reboot` | `never` (only says it) or `needed` |

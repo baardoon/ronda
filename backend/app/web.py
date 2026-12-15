@@ -112,6 +112,7 @@ class HostBody(Body):
     policy_id: int | None = None                              # None: the default one
     integration_id: int | None = None
     snapshot_ref: Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9_.:/-]*$")] = ""
+    backup: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000), must(str.isprintable)] = ""
 
 
 class PolicyBody(Body):

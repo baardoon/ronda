@@ -4,6 +4,7 @@
 # hosts and the failure limit belong to the application, not to this playbook.
 - import_playbook: check_before.yml
 - import_playbook: search.yml
+- import_playbook: backup.yml
 - import_playbook: upgrade.yml
 - import_playbook: restart.yml
 - import_playbook: check_after.yml

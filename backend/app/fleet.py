@@ -105,12 +105,13 @@ class Workspace:
                     "update_security_only": bool(row["security_only"]),
                     "update_exclude": json.loads(row["exclude"]),
                     "update_reboot": row["reboot_policy"],
+                    "update_backup": row["backup"],
                     **({"ansible_become_password": password} if password else {}),
                 }
                 self.hosts.append(Host(row["name"], critical=bool(row["critical"]), is_self=bool(row["is_self"]),
                                        address=f"{row['address']}:{row['port']}",
                                        secrets={password} if len(password) >= 4 else set(),
-                                       snapshot=row["snapshot"], snapshot_ref=row["snapshot_ref"],
+                                       snapshot=row["snapshot"], snapshot_ref=row["snapshot_ref"], backup=row["backup"],
                                        auto_rollback=bool(row["auto_rollback"]), provider=row.get("provider"),
                                        restore=row.get("restore")))
             self._write(self.dir / "known_hosts", "".join(known))

@@ -164,7 +164,7 @@
           {#if listed}<p class="sub">{t('packages_n', packages.length)}</p><Packages {packages} />
           {:else if text}<p class="sub">{t('output')}</p><pre>{text}</pre>
           {:else if step.status === 'waiting'}<p class="sub">{!live || host.status === 'failed' ? t('not_reached') : host.status === 'running' ? t('waits_step') : host.critical ? t('waits_critical') : t('waits_slot')}</p>
-          {:else if step.status === 'skipped'}<p class="sub">{sel.step === 'rollback' ? t('not_needed') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
+          {:else if step.status === 'skipped'}<p class="sub">{sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
         </div>
       </section>
     {/if}

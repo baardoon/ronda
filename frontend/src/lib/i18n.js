@@ -100,6 +100,11 @@ export const texts = {
   e_secret_again: ['Type the secret again: the server is not the same.', 'Escribe otra vez el secreto: el servidor no es el mismo.'], e_no_guest: ['Choose which machine it is.', 'Elige qué máquina es.'],
   e_wrong_confirmation: ['The name is not the same.', 'El nombre no coincide.'], f_exclude: ['excluded packages', 'paquetes excluidos'],
 
+  backup: ['Backup command (optional)', 'Comando de copia de seguridad (opcional)'],
+  backup_hint: ['It runs on the server as root before updating. If it fails, nothing is updated. Do not write passwords in it.', 'Se ejecuta en el servidor como root antes de actualizar. Si falla, no se actualiza nada. No escribas contraseñas en él.'],
+  step_backup: ['Back up', 'Copia'], long_backup: ['Back up', 'Copia de seguridad'], no_backup: ['This host has no backup command.', 'Este equipo no tiene comando de copia.'],
+  f_backup: ['backup command', 'comando de copia'],
+
   schedules: ['Schedules', 'Programaciones'], add_schedule: ['Add schedule', 'Añadir programación'], no_schedules: ['Search or update on its own, on the days and at the time you choose.', 'Busca o actualiza solo, los días y a la hora que elijas.'],
   what_runs: ['What it does', 'Qué hace'], days: ['Days', 'Días'], time: ['Time', 'Hora'], timezone: ['Time zone', 'Zona horaria'], which_hosts: ['Hosts', 'Equipos'],
   target_all: ['All, also those added later', 'Todos, también los que añadas después'], target_tag: ['Those with a tag', 'Los que tengan una etiqueta'], target_hosts: ['Only these', 'Solo estos'], tag: ['Tag', 'Etiqueta'],

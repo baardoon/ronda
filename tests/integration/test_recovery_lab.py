@@ -8,9 +8,10 @@ import subprocess
 import threading
 from pathlib import Path
 
+import pytest
 from conftest import docker
 from fake_pve import TOKEN, Backend, FakePVE
-from test_lab import GOOD, INVENTORY, changed_inventory, cli, installed, served, steps  # noqa: F401
+from test_lab import GOOD, INVENTORY, RPM, changed_inventory, cli, installed, served, steps  # noqa: F401
 
 GUESTS = {101: "debian-root", 102: "ubuntu-broken"}
 
@@ -60,14 +61,15 @@ def test_going_back_from_the_web(fresh, application, tmp_path):
         pve.close()
 
 
-def test_only_security_and_excluded_packages(cli, fresh, tmp_path):  # noqa: F811
-    fresh(GOOD[1])
-    cli("run", "-l", GOOD[1], *changed_inventory(tmp_path, update_security_only=True))
-    assert installed(GOOD[1]) == "1.0 2.0" and served(GOOD[1]) == ("1.0", "2.0")
-    cli("run", "-l", GOOD[1], *changed_inventory(tmp_path, update_exclude=["lab-*"]))
-    assert installed(GOOD[1]) == "1.0 2.0" and ("upgrade", "skipped") in steps(cli.data, GOOD[1])
-    cli("run", "-l", GOOD[1], *changed_inventory(tmp_path, update_exclude=["lab-lib"]))
-    assert installed(GOOD[1]) == "2.0 2.0"
+@pytest.mark.parametrize("host", [GOOD[1], *RPM])
+def test_only_security_and_excluded_packages(cli, fresh, tmp_path, host):  # noqa: F811
+    fresh(host)
+    cli("run", "-l", host, *changed_inventory(tmp_path, update_security_only=True))
+    assert installed(host) == "1.0 2.0" and served(host) == ("1.0", "2.0")
+    cli("run", "-l", host, *changed_inventory(tmp_path, update_exclude=["lab-*"]))
+    assert installed(host) == "1.0 2.0" and ("upgrade", "skipped") in steps(cli.data, host)
+    cli("run", "-l", host, *changed_inventory(tmp_path, update_exclude=["lab-lib"]))
+    assert installed(host) == "2.0 2.0"
 
 
 def test_a_unit_that_starts_to_fail_is_noticed(cli, fresh):  # noqa: F811
@@ -99,3 +101,11 @@ def test_reboot_when_needed(cli, fresh, tmp_path):  # noqa: F811
     out = cli("run", "-l", GOOD[0], *changed)
     assert inspect("{{.State.StartedAt}}") != before, "it did not reboot"
     assert served(GOOD[0]) == ("2.0", "2.0") and "must be rebooted" not in out
+
+
+def test_backup_command(cli, fresh, tmp_path):  # noqa: F811
+    fresh(GOOD[1])
+    out = cli("run", "-l", GOOD[1], *changed_inventory(tmp_path, update_backup="echo no space >&2; exit 3"), code=1)
+    assert "no space" in out and installed(GOOD[1]) == "1.0 1.0"
+    cli("run", "-l", GOOD[1], *changed_inventory(tmp_path, update_backup="dpkg-query -W lab-app | tee /root/copy"))
+    assert "1.0" in docker(GOOD[1], "cat /root/copy") and installed(GOOD[1]) == "2.0 2.0"

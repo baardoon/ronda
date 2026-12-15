@@ -6,13 +6,10 @@
     # Services are restarted in the next step, not by hooks.
     NEEDRESTART_SUSPEND: "1"
   block:
-    - name: Finish any interrupted installation
-      ansible.builtin.command: dpkg --force-confdef --force-confold --configure -a
-      register: update_dpkg
-      changed_when: update_dpkg.stdout != ''
-
-    - name: Work out what to install
-      apt_pending:
+    - name: Finish any interrupted installation and work out what to install
+      packages:
+        action: pending
+        repair: true
         refresh: false
         lock_timeout: "{{ update_lock_timeout }}"
         security_only: "{{ update_security_only }}"
@@ -21,7 +18,5 @@
 
     - name: Upgrade packages, keeping the existing configuration
       ansible.builtin.command:
-        argv: >-
-          {{ ['apt-get', '-y', '-q', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold',
-              '-o', 'DPkg::Lock::Timeout=' ~ (update_lock_timeout | int)] + update_plan.arguments }}
+        argv: "{{ update_plan.command }}"
       when: (update_plan.packages + update_plan.removals) | length > 0

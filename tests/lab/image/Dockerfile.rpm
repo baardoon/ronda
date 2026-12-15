@@ -1,0 +1,18 @@
+# The same as Dockerfile, for systems with DNF.
+ARG BASE=fedora:45
+
+FROM fedora:45 AS packages
+RUN dnf -y -q install gcc rpm-build createrepo_c
+COPY pkg /src
+RUN /src/build-rpm.sh /repo
+
+FROM ${BASE}
+ARG ACCESS=root
+RUN dnf -y -q install systemd openssh-server openssh-clients python3 dnf shadow-utils procps-ng util-linux \
+      $([ "$ACCESS" = sudo ] && echo sudo) \
+ && rm -f /etc/ssh/ssh_host_*
+COPY --from=packages /repo /srv/repo
+COPY setup.sh /tmp/setup.sh
+RUN sh /tmp/setup.sh "$ACCESS" && rm /tmp/setup.sh
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/lib/systemd/systemd"]
