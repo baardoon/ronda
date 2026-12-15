@@ -1,7 +1,7 @@
 <script>
   import { api, app, getClock, setClock, setTheme, t, theme, when, who } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
-  import Webhooks from '../lib/Webhooks.svelte';
+  import Notifications from '../lib/Notifications.svelte';
   let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
   let current = $state(''), password = $state('');
   async function load() {
@@ -30,7 +30,7 @@
         <div class="buttons"><button class="btn">{t('save')}</button>{@render message('runs')}</div>
       </form></section>
     {/if}
-    <section><Webhooks /></section>
+    <section><Notifications /></section>
     <section>
       <h2>{t('appearance')}</h2>
       <label><span>{t('language')}</span><select value={app.language} onchange={(e) => { app.language = e.target.value; api('PUT', '/profile', { language: app.language }).catch(() => {}); }}>

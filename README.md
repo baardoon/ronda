@@ -62,10 +62,10 @@ hosts, the ones with a tag, or a list. Critical hosts still go last, and it stop
 after several failures in a row. If the application was off at that time, the run
 is not started late: it waits for the next one, and tells you.
 
-**Notifications**, in Settings, send a message to a webhook when something fails, or
-also when there are updates. Slack, Discord, Mattermost and similar services
-understand it as it is. Others can read the JSON: `event`, `title`, `message` and
-`run`, with the result of each host.
+**Notifications**, in Settings, tell you when something fails, or also when there are
+updates, by email, Telegram, ntfy or a webhook. Slack, Discord, Mattermost and similar
+services understand the webhook as it is. Others can read its JSON: `event`, `title`,
+`message` and `run`, with the result of each host.
 
 Start with a schedule that only searches. Before one that updates, give the hosts
 checks and a snapshot: nobody will be watching.

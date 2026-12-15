@@ -63,6 +63,14 @@ MIGRATIONS = [
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, url BLOB NOT NULL, server TEXT NOT NULL,
       wanted TEXT NOT NULL, language TEXT NOT NULL, sent REAL, error TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
     """,
+    """
+    CREATE TABLE channels (
+      id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      config TEXT NOT NULL, secret BLOB, detail TEXT NOT NULL, wanted TEXT NOT NULL, language TEXT NOT NULL,
+      sent REAL, error TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+    INSERT INTO channels SELECT id, 'webhook', name, '{}', url, server, wanted, language, sent, error, created FROM webhooks;
+    DROP TABLE webhooks;
+    """,
 ]
 
 

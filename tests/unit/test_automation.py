@@ -1,5 +1,7 @@
 """Schedules and notifications."""
 import json
+import socketserver
+import sqlite3
 import threading
 import time
 from datetime import datetime
@@ -10,7 +12,9 @@ import pytest
 from helpers import FakeSteps
 from test_web import add, client, finish, sign_up, web  # noqa: F401
 
-from app.notify import Notifier, valid_url
+from app import channels
+from app.channels import valid_url
+from app.notify import Notifier
 from app.schedules import GRACE, next_time
 
 MADRID = "Europe/Madrid"
@@ -28,14 +32,16 @@ def receiver():
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             server.received.append((self.path, json.loads(body)))
-            self.send_response(server.answers.pop(0) if server.answers else 204)
+            self.send_response(server.answers.pop(0) if server.answers else 200)
             self.send_header("Location", "/elsewhere")
             self.end_headers()
+            server.headers.append(dict(self.headers))
+            self.wfile.write(json.dumps(server.reply).encode())
 
         def log_message(self, *args):
             pass
     server = HTTPServer(("127.0.0.1", 0), Handler)
-    server.received, server.answers = [], []
+    server.received, server.answers, server.headers, server.reply = [], [], [], {}
     server.url = f"http://127.0.0.1:{server.server_port}/hook/secret-part?k=1"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
@@ -68,7 +74,7 @@ def due(client, late=0):
 
 
 def hook(client, receiver, **values):
-    reply = client.post("/api/webhooks", json={"name": "chat", "url": receiver.url, **values})
+    reply = client.post("/api/channels", json={"kind": "webhook", "name": "chat", "secret": receiver.url, **values})
     assert reply.status_code == 201, reply.text
     return reply.json()["id"]
 
@@ -184,25 +190,25 @@ def test_retries_and_the_address_is_never_shown(client, receiver, tmp_path, capl
     receiver.answers = [500, 302]
     run = {"kind": "search", "hosts": [add(client)]}
     finish(client, client.post("/api/runs", json=run).json()["id"])
-    wait(lambda: len(receiver.received) == 3 and client.get("/api/webhooks").json()[0]["sent"])
-    assert client.get("/api/webhooks").json()[0]["error"] == ""
+    wait(lambda: len(receiver.received) == 3 and client.get("/api/channels").json()["saved"][0]["sent"])
+    assert client.get("/api/channels").json()["saved"][0]["error"] == ""
     receiver.answers = [404] * 4
     finish(client, client.post("/api/runs", json=run).json()["id"])
-    wait(lambda: client.get("/api/webhooks").json()[0]["error"])
-    reply = client.post(f"/api/webhooks/{number}/test")
+    wait(lambda: client.get("/api/channels").json()["saved"][0]["error"])
+    reply = client.post(f"/api/channels/{number}/test")
     assert reply.status_code == 400 and "404" in reply.text
     assert all(path != "/elsewhere" for path, _ in receiver.received)
-    shown = client.get("/api/webhooks").text + client.get("/api/audit").text + reply.text + caplog.text
+    shown = client.get("/api/channels").text + client.get("/api/audit").text + reply.text + caplog.text
     assert "secret-part" not in shown
     assert b"secret-part" not in b"".join(p.read_bytes() for p in tmp_path.glob("app.db*"))
 
 
 def test_editing_keeps_the_address(client, receiver):  # noqa: F811
     number = hook(client, receiver)
-    assert client.put(f"/api/webhooks/{number}", json={"name": "other", "wanted": "always"}).status_code == 200
-    assert client.post(f"/api/webhooks/{number}/test").status_code == 200
+    assert client.put(f"/api/channels/{number}", json={"kind": "webhook", "name": "other", "wanted": "always"}).status_code == 200
+    assert client.post(f"/api/channels/{number}/test").status_code == 200
     assert receiver.received[0][0] == "/hook/secret-part?k=1"
-    assert client.delete(f"/api/webhooks/{number}").status_code == 200 and client.get("/api/webhooks").json() == []
+    assert client.delete(f"/api/channels/{number}").status_code == 200 and client.get("/api/channels").json()["saved"] == []
 
 
 def test_closing_sends_what_is_left(client, receiver):  # noqa: F811
@@ -216,3 +222,117 @@ def test_closing_sends_what_is_left(client, receiver):  # noqa: F811
                                  "http://example.com/a b", "http://example.com:99999/", "http://example.com/\r\nX: 1"])
 def test_wrong_addresses(url):
     assert not valid_url(url)
+
+
+# The other channels
+
+BOT = "123456:abcdefghijklmnop"
+
+
+def channel(client, kind, config, secret=None, status=201, **values):
+    reply = client.post("/api/channels", json={"kind": kind, "name": kind, "config": config, "secret": secret, **values})
+    assert reply.status_code == status, reply.text
+    return reply.json().get("id") or reply.json().get("field")
+
+
+def send_test(client, number):
+    return client.post(f"/api/channels/{number}/test")
+
+
+def test_telegram(client, receiver, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(channels, "TELEGRAM", f"http://127.0.0.1:{receiver.server_port}")
+    receiver.reply = {"ok": True, "result": [
+        {"update_id": 1, "message": {"chat": {"id": 42, "first_name": "Ana", "last_name": "B"}, "text": "/start"}},
+        {"update_id": 2, "my_chat_member": {"chat": {"id": -100, "title": "Servers"}}}]}
+    assert client.post("/api/channels/telegram-chats", json={"token": BOT}).json() == [
+        {"id": "42", "name": "Ana B"}, {"id": "-100", "name": "Servers"}]
+    number = channel(client, "telegram", {"chat": "42"}, BOT)
+    assert send_test(client, number).status_code == 200
+    path, message = receiver.received[-1]
+    assert path == f"/bot{BOT}/sendMessage" and message["chat_id"] == "42" and "it works" in message["text"]
+    receiver.answers, receiver.reply = [400, 401], {"ok": False, "description": "Bad Request: chat not found"}
+    assert "chat not found" in send_test(client, number).text
+    assert "does not accept the token" in send_test(client, number).text
+    assert BOT not in client.get("/api/channels").text
+
+
+def test_ntfy(client, receiver):  # noqa: F811
+    server = f"http://127.0.0.1:{receiver.server_port}"
+    number = channel(client, "ntfy", {"server": server, "topic": "updates"}, "tk_secret")
+    assert send_test(client, number).status_code == 200
+    (path, message), = receiver.received
+    assert path == "/" and message["topic"] == "updates" and message["priority"] == 3
+    assert receiver.headers[0]["Authorization"] == "Bearer tk_secret"
+    # The saved token does not travel to another server.
+    body = {"kind": "ntfy", "name": "ntfy", "config": {"server": "https://ntfy.example.com", "topic": "updates"}}
+    assert client.put(f"/api/channels/{number}", json=body).json()["code"] == "secret_again"
+    assert "tk_secret" not in client.get("/api/channels").text
+
+
+@pytest.fixture
+def mail():
+    """The least a mail server must do. It asks for user and password if `users`."""
+    class Handler(socketserver.StreamRequestHandler):
+        def say(self, text):
+            self.wfile.write(text.encode() + b"\r\n")
+
+        def handle(self):
+            self.say("220 hello")
+            while line := self.rfile.readline().decode().strip():
+                word = line.split()[0].upper()
+                server.lines.append(line)
+                if word == "DATA":
+                    self.say("354 go on")
+                    text = b""
+                    while (part := self.rfile.readline()) != b".\r\n":
+                        text += part
+                    server.mails.append(text.decode())
+                self.say({"QUIT": "221 bye", "RCPT": server.recipient}.get(word, "250 ok"))
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    server.lines, server.mails, server.recipient = [], [], "250 ok"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def test_email(client, mail):  # noqa: F811
+    config = {"host": "127.0.0.1", "port": str(mail.server_address[1]), "security": "none", "user": "",
+              "sender": "updates@example.com", "to": "a@example.com, b@example.com"}
+    number = channel(client, "email", config, language="es")
+    assert send_test(client, number).status_code == 200, send_test(client, number).text
+    assert "Subject: ronda: email" in mail.mails[0] and "Mensaje de prueba" in mail.mails[0]
+    assert sum(line.lower().startswith("rcpt") for line in mail.lines) == 2
+    mail.recipient = "550 no"
+    assert "does not accept the recipient" in send_test(client, number).text
+    # Asked to encrypt, it never goes on in clear.
+    number = channel(client, "email", {**config, "security": "starttls", "user": "me"}, "pass-word", name="other")
+    sent = len(mail.mails)
+    reply = send_test(client, number)
+    assert reply.status_code == 400 and "security" in reply.text and len(mail.mails) == sent
+    assert not any("AUTH" in line for line in mail.lines) and "pass-word" not in client.get("/api/channels").text
+
+
+@pytest.mark.parametrize("kind, config, secret, field", [
+    ("telegram", {"chat": "42"}, "nothing", "token"), ("telegram", {"chat": "me"}, BOT, "chat"),
+    ("ntfy", {"server": "ntfy.sh", "topic": "a"}, None, "server"),
+    ("ntfy", {"server": "https://ntfy.sh", "topic": "a/b"}, None, "topic"),
+    ("email", {"host": "mx", "port": "25", "security": "none", "user": "u", "sender": "a@b", "to": "a@b"}, "p", "security"),
+    ("email", {"host": "mx", "port": "25", "security": "tls", "sender": "a@b\nBcc: x@y", "to": "a@b"}, None, "sender"),
+    ("email", {"host": "mx", "port": "0", "security": "tls", "sender": "a@b", "to": "a@b"}, None, "port"),
+    ("webhook", {}, None, "url")])
+def test_wrong_channels(client, kind, config, secret, field):  # noqa: F811
+    assert channel(client, kind, config, secret, status=422) == field
+
+
+def test_webhooks_of_the_previous_version_are_kept(tmp_path):
+    from app import db as database
+    path = tmp_path / "app.db"
+    with sqlite3.connect(path) as old:
+        for script in database.MIGRATIONS[:3]:
+            old.executescript(script)
+        old.execute("INSERT INTO webhooks VALUES (1, 'chat', X'01', 'example.com', 'always', 'es', NULL, '', 5)")
+        old.execute("PRAGMA user_version=3")
+    old.close()
+    saved = database.Database(path).one("SELECT * FROM channels")
+    assert (saved["kind"], saved["secret"], saved["detail"], saved["config"]) == ("webhook", b"\x01", "example.com", "{}")

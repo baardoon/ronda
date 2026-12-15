@@ -1,12 +1,10 @@
-"""Messages to other services when something ends, through webhooks."""
+"""Messages when something ends: what they say and who wants them."""
 import asyncio
-import http.client
 import json
 import logging
-import ssl
 import time
-from urllib.parse import urlsplit
 
+from .channels import CHANNELS
 from .errors import UserError
 
 log = logging.getLogger("uvicorn.error")
@@ -30,34 +28,6 @@ TEXTS = {
         "no_hosts": "No tiene equipos.", "error": "Error interno: mira el registro de la aplicación.",
     },
 }
-
-
-def valid_url(url):
-    try:
-        parts = urlsplit(url)
-        return parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0 \
-            and not parts.username and url.isascii() and url.isprintable() and " " not in url
-    except ValueError:
-        return False
-
-
-def send(url, payload, timeout=10):
-    """Redirects are not followed, and no error includes the address: it is often a secret."""
-    parts = urlsplit(url)
-    kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    connection = kind(parts.hostname, parts.port, timeout=timeout)
-    try:
-        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-        connection.request("POST", path, json.dumps(payload).encode(), {"Content-Type": "application/json"})
-        status = connection.getresponse().status
-    except ssl.SSLCertVerificationError:
-        raise UserError("The certificate of the server is not valid.") from None
-    except (OSError, http.client.HTTPException) as error:
-        raise UserError(f"The server does not answer ({type(error).__name__}).") from None
-    finally:
-        connection.close()
-    if not 200 <= status < 300:
-        raise UserError(f"The server answered {status}.")
 
 
 def describe(state, kind, user, language):
@@ -91,17 +61,18 @@ class Notifier:
     def __init__(self, db, vault, project, tasks):
         self.db, self.vault, self.project, self.tasks = db, vault, project, tasks
 
-    def payload(self, event, title, lines, **more):
+    def payload(self, event, title, lines, problem=False, **more):
         """Chat services read one of these names each and ignore the rest."""
         title = f"{self.project}: {title}"
         message = "\n".join(lines)
         whole = f"{title}\n{message}"[:1900]   # the shortest limit among them is 2000
-        return {"event": event, "title": title, "message": message[:1900], "text": whole, "content": whole, **more}
+        return {"event": event, "title": title, "message": message[:1900], "text": whole, "content": whole,
+                "problem": problem, **more}
 
     def finished(self, state, kind, user):
         def build(language):
             level, title, lines = describe(state, kind, user, language)
-            return level, self.payload("run_finished", title, lines, run={
+            return level, self.payload("run_finished", title, lines, level == "problems", run={
                 "id": state.id, "kind": kind, "status": state.status, "user": user,
                 "hosts": {h.name: h.status for h in state.hosts.values()}})
         self._queue(build)
@@ -110,23 +81,27 @@ class Notifier:
         def build(language):
             text = TEXTS[language]
             return "problems", self.payload("schedule_not_started", text["not_started"].format(name),
-                                            [text.get(reason, reason)], schedule=name)
+                                            [text.get(reason, reason)], True, schedule=name)
         self._queue(build)
 
     def _queue(self, build):
-        for hook in self.db.all("SELECT * FROM webhooks"):
-            level, payload = build(hook["language"])
-            if WHEN.index(hook["wanted"]) >= WHEN.index(level):
-                task = asyncio.create_task(self._deliver(hook, payload))
+        for channel in self.db.all("SELECT * FROM channels"):
+            level, payload = build(channel["language"])
+            if WHEN.index(channel["wanted"]) >= WHEN.index(level):
+                task = asyncio.create_task(self._deliver(channel, payload))
                 self.tasks.add(task)
                 task.add_done_callback(self.tasks.discard)
 
-    async def _deliver(self, hook, payload):
+    async def _send(self, channel, payload):
+        await asyncio.to_thread(CHANNELS[channel["kind"]].send, json.loads(channel["config"]),
+                                self.vault.decrypt(channel["secret"]), payload)
+
+    async def _deliver(self, channel, payload):
         error = ""
         for wait in self.waits:
             await asyncio.sleep(wait)
             try:
-                await asyncio.to_thread(send, self.vault.decrypt(hook["url"]), payload)
+                await self._send(channel, payload)
                 error = ""
                 break
             except UserError as problem:
@@ -134,10 +109,10 @@ class Notifier:
             except Exception as problem:
                 error = type(problem).__name__
         if error:
-            log.warning("Could not send the notification %s: %s", hook["name"], error)
-        self.db.update("webhooks", hook["id"], error=error, sent=time.time())
+            log.warning("Could not send the notification %s: %s", channel["name"], error)
+        self.db.update("channels", channel["id"], error=error, sent=time.time())
 
-    async def test(self, hook):
-        payload = self.payload("test", hook["name"], [TEXTS[hook["language"]]["test"]])
-        await asyncio.to_thread(send, self.vault.decrypt(hook["url"]), payload)
-        self.db.update("webhooks", hook["id"], error="", sent=time.time())
+    async def test(self, channel):
+        payload = self.payload("test", channel["name"], [TEXTS[channel["language"]]["test"]])
+        await self._send(channel, payload)
+        self.db.update("channels", channel["id"], error="", sent=time.time())

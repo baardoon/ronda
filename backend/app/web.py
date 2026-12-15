@@ -9,7 +9,6 @@ import time
 from importlib.metadata import packages_distributions, version
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Cookie, Depends, FastAPI, Request, Response
@@ -19,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from . import auth, fleet, notify, vault
+from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
 from .integrations import PROVIDERS
@@ -40,8 +40,8 @@ HEADERS = {
 class Problem(Exception):
     """An error the interface knows how to explain, by its code."""
 
-    def __init__(self, status, code, message=""):
-        self.status, self.code, self.message = status, code, message
+    def __init__(self, status, code, message="", **more):
+        self.status, self.code, self.message, self.more = status, code, message, more
 
 
 def must(check):
@@ -158,11 +158,17 @@ class ScheduleBody(Body):
     hosts: list[int] = Field([], max_length=1000)
 
 
-class WebhookBody(Body):
+class ChannelBody(Body):
+    kind: Annotated[str, must(lambda kind: kind in CHANNELS)]
     name: Text
-    url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000), must(notify.valid_url)] | None = None
+    config: dict[Annotated[str, Field(max_length=32)], Annotated[str, Field(max_length=1000)]] = {}
+    secret: str | None = Field(None, max_length=2000)         # None: leave as it is
     wanted: Literal["problems", "changes", "always"] = "problems"
     language: Language = "en"
+
+
+class BotToken(Body):
+    token: str = Field(max_length=200)
 
 
 class Limits(Body):
@@ -645,57 +651,83 @@ async def delete_schedule(schedule_id: int, user: User, request: Request):
     db.audit(user["name"], "schedule_deleted", saved["name"])
 
 
-# Webhooks. The address is a secret: it goes in and only its server comes out.
+# Notifications. As with integrations, each channel declares its fields.
 
-def webhook_values(body, app):
-    values = body.model_dump(exclude={"url"})
-    if body.url:
-        values.update(url=app.vault.encrypt(body.url), server=urlsplit(body.url).hostname, error="")
-    return values
+def channel_values(body, app, saved=None):
+    channel = CHANNELS[body.kind]
+    names = [f["name"] for f in channel.fields if not f.get("secret")]
+    if not set(body.config) <= set(names):
+        raise Problem(422, "invalid")
+    config = {name: body.config.get(name, "").strip() for name in names}
+    secret = None if body.secret is None else body.secret.strip()
+    if secret is None and saved and saved["secret"]:
+        # As with sudo: a saved secret is not sent anywhere else.
+        before = json.loads(saved["config"])
+        if any(before[name] != config[name] for name in channel.place):
+            raise Problem(400, "secret_again")
+        secret = app.vault.decrypt(saved["secret"])
+    wrong = channel.wrong(config, secret or "")
+    if wrong:
+        raise Problem(422, "invalid", field=wrong)
+    return {**body.model_dump(include={"kind", "name", "wanted", "language"}), "config": json.dumps(config),
+            "secret": app.vault.encrypt(secret), "detail": channel.detail(config, secret or ""), "error": ""}
 
 
-def webhook_of(app, webhook_id):
-    row = app.db.one("SELECT * FROM webhooks WHERE id = ?", webhook_id)
+def channel_of(app, channel_id):
+    row = app.db.one("SELECT * FROM channels WHERE id = ?", channel_id)
     if not row:
         raise Problem(404, "not_found")
     return row
 
 
-@private.get("/webhooks")
-async def list_webhooks(request: Request):
-    return request.app.state.db.all("SELECT id, name, server, wanted, language, sent, error FROM webhooks ORDER BY name")
+@private.get("/channels")
+async def list_channels(request: Request):
+    rows = request.app.state.db.all("SELECT id, kind, name, config, secret IS NOT NULL AS has_secret, detail, wanted,"
+                                    " language, sent, error FROM channels ORDER BY name")
+    return {"kinds": [{"kind": kind, "fields": channel.fields} for kind, channel in CHANNELS.items()],
+            "saved": [{**r, "config": json.loads(r["config"]), "has_secret": bool(r["has_secret"])} for r in rows]}
 
 
-@private.post("/webhooks", status_code=201)
-async def add_webhook(body: WebhookBody, user: User, request: Request):
+@private.post("/channels", status_code=201)
+async def add_channel(body: ChannelBody, user: User, request: Request):
     app = request.app.state
-    if not body.url:
+    values = channel_values(body, app)
+    channel_id = app.db.insert("channels", created=time.time(), **values)
+    app.db.audit(user["name"], "channel_saved", body.name)
+    return {"id": channel_id}
+
+
+@private.put("/channels/{channel_id}")
+async def edit_channel(channel_id: int, body: ChannelBody, user: User, request: Request):
+    app = request.app.state
+    saved = channel_of(app, channel_id)
+    if saved["kind"] != body.kind:
         raise Problem(422, "invalid")
-    webhook_id = app.db.insert("webhooks", created=time.time(), **webhook_values(body, app))
-    app.db.audit(user["name"], "webhook_saved", body.name)
-    return {"id": webhook_id}
+    values = channel_values(body, app, saved)
+    app.db.update("channels", channel_id, **values)
+    app.db.audit(user["name"], "channel_saved", body.name)
 
 
-@private.put("/webhooks/{webhook_id}")
-async def edit_webhook(webhook_id: int, body: WebhookBody, user: User, request: Request):
+@private.delete("/channels/{channel_id}")
+async def delete_channel(channel_id: int, user: User, request: Request):
     app = request.app.state
-    webhook_of(app, webhook_id)
-    app.db.update("webhooks", webhook_id, **webhook_values(body, app))
-    app.db.audit(user["name"], "webhook_saved", body.name)
+    saved = channel_of(app, channel_id)
+    app.db.run("DELETE FROM channels WHERE id = ?", channel_id)
+    app.db.audit(user["name"], "channel_deleted", saved["name"])
 
 
-@private.delete("/webhooks/{webhook_id}")
-async def delete_webhook(webhook_id: int, user: User, request: Request):
+@private.post("/channels/{channel_id}/test")
+async def test_channel(channel_id: int, request: Request):
     app = request.app.state
-    saved = webhook_of(app, webhook_id)
-    app.db.run("DELETE FROM webhooks WHERE id = ?", webhook_id)
-    app.db.audit(user["name"], "webhook_deleted", saved["name"])
+    await app.notifier.test(channel_of(app, channel_id))
 
 
-@private.post("/webhooks/{webhook_id}/test")
-async def test_webhook(webhook_id: int, request: Request):
-    app = request.app.state
-    await app.notifier.test(webhook_of(app, webhook_id))
+@private.post("/channels/telegram-chats")
+async def telegram_chats(body: BotToken):
+    token = body.token.strip()
+    if not TOKEN.match(token):
+        raise Problem(422, "invalid", field="token")
+    return await asyncio.to_thread(CHANNELS["telegram"].chats, token)
 
 
 @private.get("/settings")
@@ -747,7 +779,7 @@ def problem(status, code, message="", **more):
 def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     data_dir = Path(data_dir).resolve()
     db = Database(data_dir / "app.db")
-    empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "webhooks"))
+    empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "channels"))
     secrets = vault.Vault(key_file or data_dir / "master.key", may_create=empty)
 
     @contextlib.asynccontextmanager
@@ -778,7 +810,7 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
 
     @app.exception_handler(Problem)
     async def on_problem(request, error):
-        return problem(error.status, error.code, error.message)
+        return problem(error.status, error.code, error.message, **error.more)
 
     @app.exception_handler(InUse)
     async def on_in_use(request, error):
