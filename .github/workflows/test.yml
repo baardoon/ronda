@@ -1,0 +1,38 @@
+# The quick tests on every change. The real ones, against the lab, are started by hand.
+name: Test
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      lab: {description: "Also the real updates in the lab (minutes)", type: boolean, default: false}
+permissions: {contents: read}
+concurrency: {group: "test-${{ github.ref }}", cancel-in-progress: true}
+
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: {python-version: "3.13"}
+      - run: pip install -c backend/constraints.txt -e 'backend[dev]'
+      - run: pytest tests/unit
+      - name: The image builds and starts
+        run: |
+          docker compose up -d --build --wait --wait-timeout 60
+          curl --fail --silent http://127.0.0.1:8080/api/session
+          docker compose down --volumes
+  lab:
+    if: inputs.lab
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: {python-version: "3.13"}
+      - run: pip install -c backend/constraints.txt -e 'backend[dev]'
+      - run: pytest tests/integration
