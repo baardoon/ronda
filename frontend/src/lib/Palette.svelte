@@ -9,7 +9,7 @@
     [t('add_host'), t('action'), () => go('/hosts/new')],
     ...(updatable.length ? [[t('search_updates'), t('action'), () => start('search', updatable)]] : []),
     [t('runs'), t('action'), () => go('/runs')], [t('keys'), t('action'), () => go('/keys')],
-    [t('policies'), t('action'), () => go('/policies')], [t('integrations'), t('action'), () => go('/integrations')],
+    [t('schedules'), t('action'), () => go('/schedules')], [t('policies'), t('action'), () => go('/policies')], [t('integrations'), t('action'), () => go('/integrations')],
     [t('settings'), t('action'), () => go('/settings')],
   ].filter((i) => i[0].toLowerCase().includes(query.trim().toLowerCase())));
 

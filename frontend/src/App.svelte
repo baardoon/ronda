@@ -9,6 +9,7 @@
   import Policies from './pages/Policies.svelte';
   import Run from './pages/Run.svelte';
   import Runs from './pages/Runs.svelte';
+  import Schedules from './pages/Schedules.svelte';
   import Settings from './pages/Settings.svelte';
 
   let palette = $state(false), error = $state('');
@@ -48,6 +49,7 @@
       <b>{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
+      <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
       <a href="#/policies" aria-current={at('policies')}>{t('policies')}</a>
       <a href="#/integrations" aria-current={at('integrations')}>{t('integrations')}</a>
       <a href="#/keys" aria-current={at('keys')}>{t('keys')}</a>
@@ -65,6 +67,7 @@
         {#key parts[1]}<Run id={parts[1]} onfind={() => (palette = true)} />{/key}
       {:else if parts[0] === 'runs'}<Runs />
       {:else if parts[0] === 'keys'}<Keys />
+      {:else if parts[0] === 'schedules'}<Schedules />
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />
       {:else if parts[0] === 'settings'}<Settings />

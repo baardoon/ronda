@@ -37,6 +37,7 @@ class Manager:
         self.active = {}        # run id -> Engine
         self.tasks = set()
         self.closing = False
+        self.notifier = None
         self.working = set()    # hosts with an operation outside a run
 
     def settings(self):
@@ -159,6 +160,8 @@ class Manager:
             del self.active[run_id]
             try:
                 self._record(open_run(self.data_dir, run_id))
+            except Exception:
+                log.exception("Run %s could not be written down", run_id)
             finally:
                 for queue in engine.watchers:
                     queue.put_nowait(None)
@@ -169,6 +172,9 @@ class Manager:
             counts[host.status] = counts.get(host.status, 0) + 1
         self.db.update("runs", run.id, status=run.state.status, counts=json.dumps(counts),
                        finished=run.state.finished or time.time())
+        if self.notifier:
+            saved = self.row(run.id)
+            self.notifier.finished(run.state, saved["kind"], saved["user"])
 
     def _publish(self, engine, event, state):
         kind = event["type"]
@@ -315,8 +321,9 @@ class Manager:
         self.closing = True
         for engine in self.active.values():
             engine.stop("shutdown")
-        if self.tasks:
+        if self.active:
             log.info("Waiting for the hosts in progress to finish")
+        while self.tasks:   # a run that ends adds its notifications
             await asyncio.gather(*self.tasks, return_exceptions=True)
 
 

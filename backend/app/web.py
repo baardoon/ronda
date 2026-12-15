@@ -9,6 +9,8 @@ import time
 from importlib.metadata import packages_distributions, version
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Cookie, Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,11 +18,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, fleet, vault
+from . import auth, fleet, notify, vault
 from .db import Database
 from .errors import UserError
 from .integrations import PROVIDERS
 from .manager import LIMITS, ROWS, InUse, Manager, output
+from .schedules import Scheduler, next_time
 from .state import ALL_STEPS
 
 log = logging.getLogger("uvicorn.error")
@@ -141,6 +144,25 @@ class NewRun(Body):
 
 class Retry(Body):
     hosts: list[str] = Field([], max_length=1000)
+
+
+class ScheduleBody(Body):
+    name: Text
+    enabled: bool = True
+    kind: Literal["search", "update"]
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)   # 0 is Monday
+    time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    timezone: Annotated[str, must(lambda name: name in available_timezones())]
+    target: Literal["all", "tag", "hosts"] = "all"
+    tag: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)] = ""
+    hosts: list[int] = Field([], max_length=1000)
+
+
+class WebhookBody(Body):
+    name: Text
+    url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000), must(notify.valid_url)] | None = None
+    wanted: Literal["problems", "changes", "always"] = "problems"
+    language: Language = "en"
 
 
 class Limits(Body):
@@ -580,6 +602,102 @@ async def stream_run(run_id: str, request: Request):
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+# Schedules
+
+def schedule_values(body):
+    if body.target == "tag" and not body.tag or body.target == "hosts" and not body.hosts:
+        raise Problem(422, "no_target")
+    days = sorted(set(body.days))
+    return {**body.model_dump(), "days": json.dumps(days), "hosts": json.dumps(body.hosts),
+            "next": next_time(days, body.time, body.timezone, time.time())}
+
+
+@private.get("/schedules")
+async def list_schedules(request: Request):
+    app = request.app.state
+    return [{**r, "enabled": bool(r["enabled"]), "days": json.loads(r["days"]), "hosts": json.loads(r["hosts"]),
+             "count": len(app.scheduler.targets(r))} for r in app.db.all("SELECT * FROM schedules ORDER BY name")]
+
+
+@private.post("/schedules", status_code=201)
+async def add_schedule(body: ScheduleBody, user: User, request: Request):
+    db = request.app.state.db
+    schedule_id = db.insert("schedules", created=time.time(), **schedule_values(body))
+    db.audit(user["name"], "schedule_saved", body.name)
+    return {"id": schedule_id}
+
+
+@private.put("/schedules/{schedule_id}")
+async def edit_schedule(schedule_id: int, body: ScheduleBody, user: User, request: Request):
+    db = request.app.state.db
+    if not db.update("schedules", schedule_id, **schedule_values(body)):
+        raise Problem(404, "not_found")
+    db.audit(user["name"], "schedule_saved", body.name)
+
+
+@private.delete("/schedules/{schedule_id}")
+async def delete_schedule(schedule_id: int, user: User, request: Request):
+    db = request.app.state.db
+    saved = db.one("SELECT name FROM schedules WHERE id = ?", schedule_id)
+    if not saved:
+        raise Problem(404, "not_found")
+    db.run("DELETE FROM schedules WHERE id = ?", schedule_id)
+    db.audit(user["name"], "schedule_deleted", saved["name"])
+
+
+# Webhooks. The address is a secret: it goes in and only its server comes out.
+
+def webhook_values(body, app):
+    values = body.model_dump(exclude={"url"})
+    if body.url:
+        values.update(url=app.vault.encrypt(body.url), server=urlsplit(body.url).hostname, error="")
+    return values
+
+
+def webhook_of(app, webhook_id):
+    row = app.db.one("SELECT * FROM webhooks WHERE id = ?", webhook_id)
+    if not row:
+        raise Problem(404, "not_found")
+    return row
+
+
+@private.get("/webhooks")
+async def list_webhooks(request: Request):
+    return request.app.state.db.all("SELECT id, name, server, wanted, language, sent, error FROM webhooks ORDER BY name")
+
+
+@private.post("/webhooks", status_code=201)
+async def add_webhook(body: WebhookBody, user: User, request: Request):
+    app = request.app.state
+    if not body.url:
+        raise Problem(422, "invalid")
+    webhook_id = app.db.insert("webhooks", created=time.time(), **webhook_values(body, app))
+    app.db.audit(user["name"], "webhook_saved", body.name)
+    return {"id": webhook_id}
+
+
+@private.put("/webhooks/{webhook_id}")
+async def edit_webhook(webhook_id: int, body: WebhookBody, user: User, request: Request):
+    app = request.app.state
+    webhook_of(app, webhook_id)
+    app.db.update("webhooks", webhook_id, **webhook_values(body, app))
+    app.db.audit(user["name"], "webhook_saved", body.name)
+
+
+@private.delete("/webhooks/{webhook_id}")
+async def delete_webhook(webhook_id: int, user: User, request: Request):
+    app = request.app.state
+    saved = webhook_of(app, webhook_id)
+    app.db.run("DELETE FROM webhooks WHERE id = ?", webhook_id)
+    app.db.audit(user["name"], "webhook_deleted", saved["name"])
+
+
+@private.post("/webhooks/{webhook_id}/test")
+async def test_webhook(webhook_id: int, request: Request):
+    app = request.app.state
+    await app.notifier.test(webhook_of(app, webhook_id))
+
+
 @private.get("/settings")
 async def get_settings(request: Request):
     return request.app.state.manager.settings()
@@ -629,7 +747,7 @@ def problem(status, code, message="", **more):
 def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     data_dir = Path(data_dir).resolve()
     db = Database(data_dir / "app.db")
-    empty = not db.one("SELECT 1 FROM keys") and not db.one("SELECT 1 FROM hosts")
+    empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "webhooks"))
     secrets = vault.Vault(key_file or data_dir / "master.key", may_create=empty)
 
     @contextlib.asynccontextmanager
@@ -638,9 +756,11 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
         if app.state.setup:
             log.info("First start. Code to create the user: %s", app.state.setup.value)
         app.state.manager.recover()
-        expiring = asyncio.create_task(app.state.manager.keep_expiring())
+        always = [asyncio.create_task(app.state.manager.keep_expiring()),
+                  asyncio.create_task(app.state.scheduler.keep_running())]
         yield
-        expiring.cancel()
+        for task in always:
+            task.cancel()
         await app.state.manager.close()
         db.close()
 
@@ -649,7 +769,9 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     app.state.sessions = auth.Sessions(db)
     app.state.attempts, app.state.attempts_wide = auth.Attempts(5), auth.Attempts(50)
     app.state.setup = None if db.one("SELECT 1 FROM users") else auth.SetupCode()
-    app.state.manager = Manager(db, secrets, data_dir, run_step)
+    app.state.manager = manager = Manager(db, secrets, data_dir, run_step)
+    app.state.notifier = manager.notifier = notify.Notifier(db, secrets, PROJECT, manager.tasks)
+    app.state.scheduler = Scheduler(db, manager, manager.notifier)
     app.add_middleware(Guard)
     app.include_router(public)
     app.include_router(private)

@@ -1,0 +1,81 @@
+"""Runs that start on their own, on some days of the week at a fixed time."""
+import asyncio
+import json
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from .errors import UserError
+
+log = logging.getLogger("uvicorn.error")
+GRACE = 1800   # later than this, it is not started: nobody expects an update at another time
+
+
+def next_time(days, at, timezone, after):
+    """The next moment, in seconds, strictly after another. Days: 0 is Monday."""
+    zone, (hour, minute) = ZoneInfo(timezone), map(int, at.split(":"))
+    today = datetime.fromtimestamp(after, zone).date()
+    for ahead in range(9):
+        day = today + timedelta(days=ahead)
+        if day.weekday() in days:
+            # Through UTC, so an hour that does not exist that day becomes a real one.
+            moment = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone).astimezone(UTC).timestamp()
+            if moment > after:
+                return moment
+    raise ValueError("no days")
+
+
+class Scheduler:
+    def __init__(self, db, manager, notifier):
+        self.db, self.manager, self.notifier = db, manager, notifier
+
+    async def keep_running(self, every=15):
+        while True:
+            try:
+                self.tick(time.time())
+            except Exception:
+                log.exception("Could not start what was scheduled")
+            await asyncio.sleep(every)
+
+    def tick(self, now):
+        for schedule in self.db.all("SELECT * FROM schedules WHERE enabled = 1 AND next <= ? ORDER BY next", now):
+            # The next time is written before starting, so a failure never repeats it.
+            self.db.update("schedules", schedule["id"], next=next_time(
+                json.loads(schedule["days"]), schedule["time"], schedule["timezone"], now))
+            run_id = None
+            if now - schedule["next"] > GRACE:
+                result = "missed"
+            else:
+                try:
+                    run_id, result = self.start(schedule)
+                except UserError as error:
+                    result = str(error)
+                except Exception:
+                    log.exception("Could not start the schedule %s", schedule["name"])
+                    result = "error"
+            self.db.update("schedules", schedule["id"], last=now, run_id=run_id, result=result)
+            if not run_id:
+                self.db.audit(f"schedule:{schedule['name']}", "schedule_skipped", result)
+                self.notifier.not_started(schedule["name"], result)
+
+    def start(self, schedule):
+        """A host that is in another run is left out; the others are not made to wait."""
+        hosts = self.targets(schedule)
+        if not hosts:
+            return None, "no_hosts"
+        busy = self.manager.busy_hosts()
+        free = [h for h in hosts if h["name"] not in busy]
+        if not free:
+            return None, "busy"
+        run_id = self.manager.start(schedule["kind"], [h["id"] for h in free], f"schedule:{schedule['name']}")
+        left_out = [h["name"] for h in hosts if h["name"] in busy]
+        return run_id, f"busy: {', '.join(left_out)}" if left_out else ""
+
+    def targets(self, schedule):
+        hosts = self.db.all("SELECT id, name, tags FROM hosts WHERE is_self = 0 ORDER BY critical, name")
+        if schedule["target"] == "tag":
+            return [h for h in hosts if schedule["tag"] in json.loads(h["tags"])]
+        if schedule["target"] == "hosts":
+            return [h for h in hosts if h["id"] in json.loads(schedule["hosts"])]
+        return hosts

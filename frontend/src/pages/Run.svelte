@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { api, app, duration, refresh, t, when } from '../lib/app.svelte.js';
+  import { api, app, duration, refresh, t, when, who } from '../lib/app.svelte.js';
   import Icon from '../lib/Icon.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
@@ -111,7 +111,7 @@
     <h1>{t('kind_' + meta.kind)}</h1>
     <div class="facts">
       <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
-      <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {meta.user}</span>
+      <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {who(meta.user)}</span>
       {#if lost}<span class="error">{t('offline')}</span>{/if}
       {#if error}<span class="error" role="alert">{error}</span>{/if}
     </div>

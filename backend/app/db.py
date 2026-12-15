@@ -53,6 +53,16 @@ MIGRATIONS = [
     ALTER TABLE hosts ADD COLUMN left_out TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE runs ADD COLUMN snapshot_id INTEGER REFERENCES snapshots ON DELETE SET NULL;
     """,
+    """
+    CREATE TABLE schedules (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, enabled INTEGER NOT NULL,
+      kind TEXT NOT NULL, days TEXT NOT NULL, time TEXT NOT NULL, timezone TEXT NOT NULL,
+      target TEXT NOT NULL, tag TEXT NOT NULL, hosts TEXT NOT NULL, next REAL NOT NULL,
+      last REAL, run_id TEXT, result TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+    CREATE TABLE webhooks (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, url BLOB NOT NULL, server TEXT NOT NULL,
+      wanted TEXT NOT NULL, language TEXT NOT NULL, sent REAL, error TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+    """,
 ]
 
 

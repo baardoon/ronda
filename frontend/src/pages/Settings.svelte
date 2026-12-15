@@ -1,6 +1,7 @@
 <script>
-  import { api, app, setTheme, t, theme, when } from '../lib/app.svelte.js';
+  import { api, app, setTheme, t, theme, when, who } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
+  import Webhooks from '../lib/Webhooks.svelte';
   let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
   let current = $state(''), password = $state('');
   async function load() {
@@ -29,6 +30,7 @@
         <div class="buttons"><button class="btn">{t('save')}</button>{@render message('runs')}</div>
       </form></section>
     {/if}
+    <section><Webhooks /></section>
     <section>
       <h2>{t('appearance')}</h2>
       <label><span>{t('language')}</span><select value={app.language} onchange={(e) => { app.language = e.target.value; api('PUT', '/profile', { language: app.language }).catch(() => {}); }}>
@@ -45,7 +47,7 @@
     </form></section>
     <section>
       <h2>{t('activity')}</h2>
-      <div>{#each audit as entry (entry.id)}<p class="entry"><span class="low">{when(entry.time)}</span><span>{texts['a_' + entry.action] ? t('a_' + entry.action) : entry.action}</span><span class="mid">{entry.user}{entry.target && ', ' + entry.target}</span></p>{/each}</div>
+      <div>{#each audit as entry (entry.id)}<p class="entry"><span class="low">{when(entry.time)}</span><span>{texts['a_' + entry.action] ? t('a_' + entry.action) : entry.action}</span><span class="mid">{who(entry.user)}{entry.target && ', ' + entry.target}</span></p>{/each}</div>
     </section>
     <p class="low">{app.project} {app.version}</p>
   </div>

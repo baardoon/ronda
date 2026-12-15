@@ -15,6 +15,8 @@ controls it controls them all. Keep it in a private network or behind a VPN.
   changes, the connection is refused.
 - Tokens of integrations are encrypted too, and only sent to a server whose
   certificate is valid or has the fingerprint a person confirmed.
+- The address of a webhook is encrypted, never shown again and left out of errors,
+  because it usually contains a secret. Messages include names of hosts and errors.
 - Going back to a snapshot asks for the name of the host. A snapshot is not used if
   the host now points to another machine.
 - A saved sudo password or token is not sent to another address without

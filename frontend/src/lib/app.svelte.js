@@ -60,6 +60,9 @@ export function setTheme(value) {
   else document.documentElement.dataset.theme = value;
 }
 
+// A run is started by a person or by a schedule.
+export const who = (user) => user.startsWith('schedule:') ? t('by_schedule', user.slice(9)) : user;
+
 export function duration(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`
