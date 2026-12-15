@@ -10,6 +10,8 @@ does not affect the others.
 > **Status: 0.4.** Debian and Ubuntu are supported. Snapshots need Proxmox VE, and
 > that integration has only been tested against a simulated server so far.
 
+In English, Spanish and French.
+
 ## Install
 
 Needs Docker with Compose.

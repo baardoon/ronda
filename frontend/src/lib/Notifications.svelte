@@ -1,6 +1,6 @@
 <script>
   // Each channel declares its fields: only their names are known here.
-  import { api, app, t, when } from './app.svelte.js';
+  import { api, t, when, tr } from './app.svelte.js';
   import Dialog from './Dialog.svelte';
   let kinds = $state([]), saved = $state([]), form = $state(null), deleting = $state(null), note = $state({}), busy = $state(false), chats = $state(null);
   const load = async () => { ({ kinds, saved } = await api('GET', '/channels')); };
@@ -18,7 +18,7 @@
       : { kind: kinds[0].kind, name: '', wanted: 'problems', config: clean(kinds[0].kind), secret: '' };
   }
   const save = (e) => { e.preventDefault(); act(0, async () => {
-    const body = { kind: form.kind, name: form.name, wanted: form.wanted, language: app.language, config: $state.snapshot(form.config), secret: form.secret.trim() || null };
+    const body = { kind: form.kind, name: form.name, wanted: form.wanted, config: $state.snapshot(form.config), secret: form.secret.trim() || null };
     await (form.id ? api('PUT', '/channels/' + form.id, body) : api('POST', '/channels', body));
     form = null; await load();
   }); };
@@ -37,7 +37,7 @@
     <button class="btn" disabled={busy} onclick={() => test(c)}>{t('send_test')}</button>
     <button class="btn red" disabled={busy} onclick={() => (deleting = c)}>{t('delete')}</button>
     <p class="low">{t('channel_' + c.kind)}, {c.detail}. {t('wanted_' + c.wanted)}.{c.sent ? ` ${t('last_sent', when(c.sent))}` : ''}</p>
-    {#if note.id === c.id}<p class={note.ok ? 'good' : 'error'} role="status">{note.text}</p>{:else if c.error}<p class="error">{c.error}</p>{/if}
+    {#if note.id === c.id}<p class={note.ok ? 'good' : 'error'} role="status">{note.text}</p>{:else if c.error}<p class="error">{tr(c.error)}</p>{/if}
   </div>
 {/each}
 {#if form}

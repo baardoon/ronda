@@ -1,5 +1,5 @@
 <script>
-  import { api, app, clockTime, t, when } from '../lib/app.svelte.js';
+  import { api, app, clockTime, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Time from '../lib/Time.svelte';
   let schedules = $state(null), form = $state(null), deleting = $state(null), error = $state('');
@@ -15,7 +15,7 @@
   const edit = (s) => { error = ''; form = s ? { id: s.id, ...fields($state.snapshot(s)) }
     : { name: '', enabled: true, kind: 'search', days: [0, 1, 2, 3, 4, 5, 6], time: '04:00', timezone: here, target: 'all', tag: tags[0] ?? '', hosts: [] }; };
   const times = (s) => `${s.days.length === 7 ? t('every_day') : s.days.map((d) => day(d)).join(', ')}, ${clockTime(s.time)}${s.timezone === here ? '' : ` (${s.timezone})`}`;
-  const result = (s) => s.result.startsWith('busy: ') ? t('r_some_busy', s.result.slice(6)) : ['missed', 'busy', 'no_hosts', 'error'].includes(s.result) ? t('r_' + s.result) : s.result;
+  const result = (s) => s.result.startsWith('busy: ') ? t('r_some_busy', s.result.slice(6)) : ['missed', 'busy', 'no_hosts', 'error'].includes(s.result) ? t('r_' + s.result) : tr(s.result);
   async function send(id, body) {
     error = '';
     try { await (id ? api('PUT', '/schedules/' + id, body) : api('POST', '/schedules', body)); form = null; await load(); } catch (e) { error = e.text; }

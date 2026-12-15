@@ -35,6 +35,7 @@ def ansible_env():
         "LC_ALL": "C.UTF-8",
         "ANSIBLE_NOCOLOR": "1",
         "ANSIBLE_FORCE_COLOR": "0",
+        "ANSIBLE_PIPELINING": "True",  # far fewer trips; a host can opt out with ansible_pipelining
         "PYTHONWARNINGS": "ignore",  # about the code of Ansible, not about the hosts
     }
 

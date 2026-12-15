@@ -123,7 +123,8 @@ def test_it_starts_on_its_own(client):  # noqa: F811
 
 def test_too_late_is_not_started(client, receiver):  # noqa: F811
     add(client)
-    hook(client, receiver, language="es")
+    hook(client, receiver)
+    client.put("/api/profile", json={"language": "es"})
     schedule(client)
     saved = due(client, late=GRACE + 60)
     assert (saved["run_id"], saved["result"]) == (None, "missed") and client.get("/api/runs").json() == []
@@ -299,7 +300,8 @@ def mail():
 def test_email(client, mail):  # noqa: F811
     config = {"host": "127.0.0.1", "port": str(mail.server_address[1]), "security": "none", "user": "",
               "sender": "updates@example.com", "to": "a@example.com, b@example.com"}
-    number = channel(client, "email", config, language="es")
+    number = channel(client, "email", config)
+    client.put("/api/profile", json={"language": "es"})
     assert send_test(client, number).status_code == 200, send_test(client, number).text
     assert "Subject: ronda: email" in mail.mails[0] and "Mensaje de prueba" in mail.mails[0]
     assert sum(line.lower().startswith("rcpt") for line in mail.lines) == 2

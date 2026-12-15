@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { api, app, duration, refresh, t, when, who } from '../lib/app.svelte.js';
+  import { api, app, duration, refresh, t, when, who, tr } from '../lib/app.svelte.js';
   import Icon from '../lib/Icon.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
@@ -145,8 +145,8 @@
         <div class="dh">
           <h2><span class="state {step.status}"><Icon status={step.status} /></span>{t('long_' + sel.step)}<button class="close" onclick={() => (sel = null)}>{t('close')}</button></h2>
           <p>{host.name}. {t('s_' + step.status)}{time(step) && ', ' + time(step)}</p>
-          {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{step.message}</p>
-          {:else if host.message && step.status === 'waiting'}<p>{host.message}</p>{/if}
+          {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{tr(step.message)}</p>
+          {:else if host.message && step.status === 'waiting'}<p>{tr(host.message)}</p>{/if}
           {#if sel.step === 'restart' && step.data.restarted}
             <p>{step.data.restarted.length ? t('restarted', step.data.restarted.join(', ')) : step.data.rebooted ? '' : t('nothing_restarted')}</p>
             {#if step.data.rebooted}<p>{t('rebooted')}</p>{/if}

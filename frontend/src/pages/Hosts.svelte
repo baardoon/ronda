@@ -1,5 +1,5 @@
 <script>
-  import { api, app, go, refresh, start, t, when } from '../lib/app.svelte.js';
+  import { api, app, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import Packages from '../lib/Packages.svelte';
@@ -89,7 +89,7 @@
           <p>{host.user}@{host.address}{host.port === 22 ? '' : ':' + host.port}</p>
           {#if host.is_self}<p>{t('self')}</p>{/if}
           {#if testing === host.id}<p>{t('testing')}</p>
-          {:else if host.message}<p class:error={host.status === 'failed'}>{host.message}</p>{/if}
+          {:else if host.message}<p class:error={host.status === 'failed'}>{tr(host.message)}</p>{/if}
           {#if host.reboot}<p>{t('reboot_needed')}</p>{/if}
           <div class="act">
             {#if free(host)}
@@ -103,7 +103,7 @@
         </div>
         <div class="body">
           {#each host.snapshots as s (s.id)}
-            <div class="snap"><span>{t('snapshot_of', when(s.created))}{#if s.error}<br><span class="error">{s.error}</span>{/if}</span>
+            <div class="snap"><span>{t('snapshot_of', when(s.created))}{#if s.error}<br><span class="error">{tr(s.error)}</span>{/if}</span>
               <button class="btn" disabled={!free(host)} onclick={() => (returning = s)}>{t('go_back')}</button>
               <button class="btn" disabled={host.busy} onclick={() => (dropping = s)}>{t('delete')}</button></div>
           {/each}

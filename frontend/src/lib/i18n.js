@@ -1,4 +1,4 @@
-// Every text of the interface: [English, Spanish].
+// Every text of the interface: [English, Spanish]. French is in fr.js.
 export const texts = {
   hosts: ['Hosts', 'Equipos'], runs: ['Runs', 'Ejecuciones'], keys: ['SSH keys', 'Claves SSH'],
   settings: ['Settings', 'Ajustes'], recent: ['Recent', 'Recientes'], logout: ['Sign out', 'Cerrar sesión'],
@@ -75,6 +75,7 @@ export const texts = {
   exclude: ['Excluded packages', 'Paquetes excluidos'], exclude_hint: ['Separated by spaces. * is any text', 'Separados por espacios. * es cualquier texto'], excluded_n: ['{0} excluded', '{0} excluidos'],
   snapshot_before: ['Snapshot before updating', 'Snapshot antes de actualizar'], snap_available: ['snapshot if the host has it configured', 'snapshot si el equipo lo tiene configurado'],
   snap_always: ['snapshot required: without it, no update', 'snapshot obligatorio: sin él no se actualiza'], snap_never: ['no snapshot', 'sin snapshot'],
+  reboot_if: ['When the update needs it', 'Cuando la actualización lo necesite'],
   reboot_host: ['Reboot the host', 'Reiniciar el equipo'], reboot_never: ['Never, only tell me', 'Nunca, solo avisar'], reboot_short: ['reboots if needed', 'reinicia si hace falta'],
   auto_rollback: ['If the update fails, go back to the snapshot without asking', 'Si la actualización falla, volver al snapshot sin preguntar'], auto_short: ['goes back on its own', 'vuelve atrás sola'],
   data_lost: ['Going back also undoes data: everything written since the snapshot is lost.', 'Volver atrás también deshace los datos: se pierde todo lo escrito desde el snapshot.'],

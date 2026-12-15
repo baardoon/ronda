@@ -6,6 +6,7 @@ import time
 
 from .channels import CHANNELS
 from .errors import UserError
+from .messages import translate
 
 log = logging.getLogger("uvicorn.error")
 WHEN = ("problems", "changes", "always")
@@ -27,6 +28,14 @@ TEXTS = {
         "missed": "La aplicación estaba apagada a esa hora.", "busy": "Todos sus equipos estaban en otra ejecución.",
         "no_hosts": "No tiene equipos.", "error": "Error interno: mira el registro de la aplicación.",
     },
+    "fr": {
+        "search": "Rechercher des mises à jour", "update": "Mettre à jour", "rollback": "Revenir au snapshot",
+        "problems": "{0} machines sur {1} avec des problèmes", "pending": "{0} paquets en attente sur {1} machines",
+        "changed": "{0} machines sur {1} mises à jour", "ok": "terminé, {0} machines", "more": "et {0} de plus",
+        "unfinished": "n'est pas allé au bout", "by": "Lancé par : {0}", "test": "Message de test : cela fonctionne.", "not_started": "{0} n'a pas démarré",
+        "missed": "L'application était arrêtée à cette heure-là.", "busy": "Toutes ses machines étaient dans une autre exécution.",
+        "no_hosts": "Aucune machine.", "error": "Erreur interne : voir le journal de l'application.",
+    },
 }
 
 
@@ -39,7 +48,7 @@ def describe(state, kind, user, language):
     changed = [h for h in hosts if h.status == "changed"]
     if bad:
         level, summary = "problems", text["problems"].format(len(bad), len(hosts))
-        lines = [f"{h.name}: {h.message or h.status}" for h in bad]
+        lines = [f"{h.name}: {translate(h.message or h.status, language)}" for h in bad]
     elif state.status != "ok":
         level, summary, lines = "problems", text["unfinished"], []
     elif kind == "search" and pending:
@@ -81,12 +90,17 @@ class Notifier:
         def build(language):
             text = TEXTS[language]
             return "problems", self.payload("schedule_not_started", text["not_started"].format(name),
-                                            [text.get(reason, reason)], True, schedule=name)
+                                            [text.get(reason) or translate(reason, language)], True, schedule=name)
         self._queue(build)
+
+    def language(self):
+        """The one the person has chosen now, not when the notification was added."""
+        user = self.db.one("SELECT language FROM users ORDER BY id LIMIT 1")
+        return user["language"] if user else "en"
 
     def _queue(self, build):
         for channel in self.db.all("SELECT * FROM channels"):
-            level, payload = build(channel["language"])
+            level, payload = build(self.language())
             if WHEN.index(channel["wanted"]) >= WHEN.index(level):
                 task = asyncio.create_task(self._deliver(channel, payload))
                 self.tasks.add(task)
@@ -113,6 +127,6 @@ class Notifier:
         self.db.update("channels", channel["id"], error=error, sent=time.time())
 
     async def test(self, channel):
-        payload = self.payload("test", channel["name"], [TEXTS[channel["language"]]["test"]])
+        payload = self.payload("test", channel["name"], [TEXTS[self.language()]["test"]])
         await self._send(channel, payload)
         self.db.update("channels", channel["id"], error="", sent=time.time())

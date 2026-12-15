@@ -1,7 +1,9 @@
 // What every page shares: session, language, location and the calls to the server.
+import { fr } from './fr.js';
 import { texts } from './i18n.js';
 
-const browser = navigator.language?.startsWith('es') ? 'es' : 'en';
+export const languages = { en: 'English', es: 'Español', fr: 'Français' };
+const browser = Object.keys(languages).find((code) => navigator.language?.startsWith(code)) ?? 'en';
 export const app = $state({
   project: '', user: null, setup: false, ready: false, version: '', language: browser,
   path: location.hash.slice(1) || '/hosts', hosts: null, runs: [],
@@ -11,8 +13,21 @@ addEventListener('hashchange', () => (app.path = location.hash.slice(1) || '/hos
 export const go = (path) => (location.hash = path);
 
 export function t(key, ...values) {
-  const text = texts[key]?.[app.language === 'es' ? 1 : 0] ?? key;
+  const text = (app.language === 'fr' ? fr[key] : texts[key]?.[app.language === 'es' ? 1 : 0]) ?? key;
   return text.replace(/\{(\d)\}/g, (_, i) => values[i]);
+}
+
+// The server writes its messages in English. This is translate(), in messages.py.
+let phrases = $state.raw([]);
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function tr(text) {
+  const number = Object.keys(languages).indexOf(app.language);
+  if (!text || !number) return text;
+  for (const [pattern, others] of phrases) {
+    const match = pattern.exec(text);
+    if (match) return others[number - 1].replace(/\{(\d)\}/g, (_, i) => match[+i + 1].split('; ').map(tr).join('; '));
+  }
+  return text;
 }
 
 export async function api(method, path, body) {
@@ -31,12 +46,14 @@ export async function api(method, path, body) {
   if (reply.status === 401) app.user = null;
   const code = data?.code ?? 'error';
   const text = code === 'invalid' ? t('e_invalid', texts['f_' + data.field] ? t('f_' + data.field) : data.field)
-    : texts['e_' + code] ? t('e_' + code) : data?.message || `Error ${reply.status}`;
+    : texts['e_' + code] ? t('e_' + code) : tr(data?.message) || `Error ${reply.status}`;
   throw { code, text };
 }
 
 export async function loadSession() {
   Object.assign(app, await api('GET', '/session'), { ready: true });
+  if (!phrases.length) phrases = (await api('GET', '/phrases')).map(([english, ...others]) =>
+    [new RegExp(`^${literal(english).replace(/\\\{\d\\\}/g, '(.*?)')}$`, 's'), others]);
   if (app.user) await refresh();
 }
 export async function refresh() {

@@ -1,5 +1,5 @@
 <script>
-  import { api, app, getClock, setClock, setTheme, t, theme, when, who } from '../lib/app.svelte.js';
+  import { api, app, getClock, setClock, setTheme, t, theme, when, who, languages } from '../lib/app.svelte.js';
   import { texts } from '../lib/i18n.js';
   import Notifications from '../lib/Notifications.svelte';
   let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
@@ -34,7 +34,7 @@
     <section>
       <h2>{t('appearance')}</h2>
       <label><span>{t('language')}</span><select value={app.language} onchange={(e) => { app.language = e.target.value; api('PUT', '/profile', { language: app.language }).catch(() => {}); }}>
-        <option value="en">English</option><option value="es">Español</option></select></label>
+        {#each Object.entries(languages) as [code, name]}<option value={code}>{name}</option>{/each}</select></label>
       <label><span>{t('theme')}</span><select bind:value={chosen} onchange={() => setTheme(chosen)}>
         {#each ['auto', 'light', 'dark'] as x}<option value={x}>{t('theme_' + x)}</option>{/each}</select></label>
       <label><span>{t('clock')}</span><select value={getClock()} onchange={(e) => setClock(e.target.value)}>

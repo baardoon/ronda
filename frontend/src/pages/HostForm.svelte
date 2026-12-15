@@ -1,5 +1,5 @@
 <script>
-  import { api, app, go, refresh, t } from '../lib/app.svelte.js';
+  import { api, app, go, refresh, t, tr } from '../lib/app.svelte.js';
   import Copy from '../lib/Copy.svelte';
   let { id = null } = $props();
   let keys = $state([]), error = $state(''), busy = $state(''), found = $state(null), failed = $state('');
@@ -70,7 +70,7 @@
       const result = await api('POST', `/hosts/${savedId}/test`);
       await refresh();
       if (result.ok) go('/hosts/' + savedId);
-      else failed = result.message;
+      else failed = tr(result.message);
     });
   }
 </script>

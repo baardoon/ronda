@@ -28,7 +28,7 @@
       <label><span>{t('what_updates')}</span><select bind:value={form.security_only}><option value={false}>{t('everything')}</option><option value={true}>{t('only_security')}</option></select></label>
       <label><span>{t('exclude')}</span><input bind:value={form.exclude} autocomplete="off" spellcheck="false" placeholder="linux-image-* postgresql-*"><span class="hint">{t('exclude_hint')}</span></label>
       <label><span>{t('snapshot_before')}</span><select bind:value={form.snapshot}>{#each ['available', 'always', 'never'] as x}<option value={x}>{capital(t('snap_' + x))}</option>{/each}</select></label>
-      <label><span>{t('reboot_host')}</span><select bind:value={form.reboot}>{#each ['never', 'needed'] as x}<option value={x}>{t('reboot_' + x)}</option>{/each}</select></label>
+      <label><span>{t('reboot_host')}</span><select bind:value={form.reboot}>{#each ['never', 'needed'] as x}<option value={x}>{t(x === 'needed' ? 'reboot_if' : 'reboot_never')}</option>{/each}</select></label>
       <label class="check"><input type="checkbox" bind:checked={form.auto_rollback} disabled={form.snapshot === 'never'}>{t('auto_rollback')}</label>
       {#if form.auto_rollback}<p class="error">{t('data_lost')}</p>{/if}
       <div class="buttons"><button class="btn main">{t('save')}</button></div>

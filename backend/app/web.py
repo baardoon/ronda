@@ -23,6 +23,7 @@ from .db import Database
 from .errors import UserError
 from .integrations import PROVIDERS
 from .manager import LIMITS, ROWS, InUse, Manager, output
+from .messages import LANGUAGES, PHRASES
 from .schedules import Scheduler, next_time
 from .state import ALL_STEPS
 
@@ -60,7 +61,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Password = Annotated[str, Field(min_length=auth.MIN_PASSWORD, max_length=256)]
 Address = Annotated[str, StringConstraints(strip_whitespace=True, max_length=253), must(fleet.valid_address)]
 Port = Annotated[int, Field(ge=1, le=65535)]
-Language = Literal["en", "es"]
+Language = Literal[LANGUAGES]
 
 
 class Setup(Body):
@@ -164,7 +165,6 @@ class ChannelBody(Body):
     config: dict[Annotated[str, Field(max_length=32)], Annotated[str, Field(max_length=1000)]] = {}
     secret: str | None = Field(None, max_length=2000)         # None: leave as it is
     wanted: Literal["problems", "changes", "always"] = "problems"
-    language: Language = "en"
 
 
 class BotToken(Body):
@@ -210,6 +210,11 @@ async def session_info(request: Request, session: Annotated[str | None, Cookie()
     if user:
         info.update(user=user["name"], language=user["language"], version=version(PROJECT))
     return info
+
+
+@public.get("/phrases")
+async def phrases():
+    return PHRASES
 
 
 @public.post("/setup")
@@ -669,7 +674,7 @@ def channel_values(body, app, saved=None):
     wrong = channel.wrong(config, secret or "")
     if wrong:
         raise Problem(422, "invalid", field=wrong)
-    return {**body.model_dump(include={"kind", "name", "wanted", "language"}), "config": json.dumps(config),
+    return {**body.model_dump(include={"kind", "name", "wanted"}), "language": "", "config": json.dumps(config),
             "secret": app.vault.encrypt(secret), "detail": channel.detail(config, secret or ""), "error": ""}
 
 
@@ -683,7 +688,7 @@ def channel_of(app, channel_id):
 @private.get("/channels")
 async def list_channels(request: Request):
     rows = request.app.state.db.all("SELECT id, kind, name, config, secret IS NOT NULL AS has_secret, detail, wanted,"
-                                    " language, sent, error FROM channels ORDER BY name")
+                                    " sent, error FROM channels ORDER BY name")
     return {"kinds": [{"kind": kind, "fields": channel.fields} for kind, channel in CHANNELS.items()],
             "saved": [{**r, "config": json.loads(r["config"]), "has_secret": bool(r["has_secret"])} for r in rows]}
 
