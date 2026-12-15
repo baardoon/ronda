@@ -6,6 +6,8 @@ services:
     # proxy with HTTPS in front and set TRUSTED_PROXIES to its address.
     ports: ["127.0.0.1:8080:8080"]
     volumes: ["data:/data"]
+    # Without it, a stop during the first second of a start is not heard.
+    init: true
     # Stopping waits for the hosts being updated, so an upgrade is never cut.
     stop_grace_period: 1h
     read_only: true

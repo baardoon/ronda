@@ -1,4 +1,5 @@
 <script>
+  import Logo from '../lib/Logo.svelte';
   import { api, app, loadSession, t } from '../lib/app.svelte.js';
   let code = $state(''), name = $state(''), password = $state(''), digits = $state(''), asked = $state(false), error = $state(''), busy = $state(false);
   async function enter(e) {
@@ -18,6 +19,7 @@
 
 <div class="gate">
   <form onsubmit={enter}>
+    <Logo size={48} />
     <h1>{app.project}</h1>
     {#if app.setup}
       <p>{t('welcome')}</p>

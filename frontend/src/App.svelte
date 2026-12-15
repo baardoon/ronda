@@ -1,5 +1,6 @@
 <script>
   import { api, app, loadSession, refresh, t, when } from './lib/app.svelte.js';
+  import Logo from './lib/Logo.svelte';
   import Palette from './lib/Palette.svelte';
   import Gate from './pages/Gate.svelte';
   import HostForm from './pages/HostForm.svelte';
@@ -47,7 +48,7 @@
 {:else}
   <div class="shell">
     <nav class="nav">
-      <b>{app.project}</b>
+      <b><Logo busy={running > 0} />{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>

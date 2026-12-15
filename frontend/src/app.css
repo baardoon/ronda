@@ -20,7 +20,7 @@ h2{font-size:15px;font-weight:600}
 
 .shell{height:100%;display:grid;grid-template-columns:216px minmax(0,1fr)}
 .nav{padding:14px 10px;display:flex;flex-direction:column;gap:1px;overflow:auto}
-.nav b{font-weight:600;padding:2px 8px 14px;text-transform:capitalize}
+.nav b{display:flex;align-items:center;gap:8px;font-weight:600;padding:2px 8px 14px;text-transform:capitalize}
 .nav a,.nav button{padding:5px 8px;border-radius:5px;color:var(--mid);display:flex;justify-content:space-between;gap:8px}
 .nav a:hover,.nav button:hover{background:var(--hover)}
 .nav a[aria-current]{background:var(--sel);color:var(--ink)}

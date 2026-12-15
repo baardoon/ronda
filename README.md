@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" width="72" alt="">
+
 # Ronda
 
 Updates Linux servers through SSH and checks that they still work. No agents:
@@ -7,8 +9,20 @@ For each host: check that it is healthy, search for updates, take a snapshot,
 upgrade, restart the services that need it, and check again. A host that fails
 does not affect the others.
 
-> **Status: 0.4.** Debian, Ubuntu, Fedora, Rocky Linux and Alpine are supported. Snapshots need Proxmox VE, and
-> that integration has only been tested against a simulated server so far.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/run-dark.png">
+  <img src="docs/screenshots/run-light.png" alt="An update of nine hosts: one failed its last check, the rest went on, and the critical ones go at the end">
+</picture>
+
+- Debian, Ubuntu, Fedora, Rocky Linux and Alpine, as root or with sudo.
+- Critical hosts last and one at a time. It stops after several failures in a row.
+- Schedules, and notices by email, Telegram, ntfy or webhook.
+- Your own playbooks, from a Git repository.
+- One container and one volume. No account, no telemetry.
+
+> **Status: beta.** Every distribution above is tested with real updates in containers.
+> Snapshots need Proxmox VE, and that integration has only been tested against a
+> simulated server so far.
 
 In English, Spanish and French.
 
@@ -36,16 +50,16 @@ Only the machine where it runs can open it. From your computer, use a tunnel
 set `TRUSTED_PROXIES` to the address of the proxy. Do not expose it to the
 Internet: see [SECURITY.md](SECURITY.md).
 
+The [installation guide](docs/install.md) goes on from here: HTTPS, the first host,
+updating, backups and common problems.
+
 | Variable | Meaning |
 |---|---|
 | `TRUSTED_PROXIES` | Addresses of the reverse proxy, separated by commas |
 | `KEY_FILE` | Master key that encrypts the SSH keys. Default: `/data/master.key` |
 | `PORT` | Port inside the container. Default: 8080 |
 
-**Forgotten password:** `docker compose exec ronda ronda reset-password USER`
-
-**Backup:** stop it and copy the whole `data` volume. Without the master key, the
-saved SSH keys cannot be recovered.
+![The list of hosts, with the packages waiting in one of them](docs/screenshots/hosts-light.png)
 
 ## Going back
 
@@ -132,7 +146,7 @@ Set them in the inventory, for a host or a group. Defaults are in
 
 | Variable | Meaning |
 |---|---|
-| `update_checks` | How to know that the host works: `service`, `tcp`, `http` or `container`. **Without checks, only SSH and APT are verified** |
+| `update_checks` | How to know that the host works: `service`, `tcp`, `http` or `container`. **Without checks, only SSH and the package manager are verified** |
 | `update_backup` | Command that backs up the host before updating. If it fails, it is not updated |
 | `update_security_only` | Only packages from a security repository |
 | `update_exclude` | Packages left as they are. Accepts wildcards |
@@ -178,7 +192,7 @@ ansible-playbook -i inventory.yml playbooks/update.yml
 
 ## Develop
 
-`tests/lab` starts four servers in containers, without privileged mode. One of
+`tests/lab` starts seven servers in containers, without privileged mode. One of
 them fails on purpose. Needs a recent Docker (tested with 29) and cgroup v2.
 
 ```sh

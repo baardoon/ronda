@@ -20,7 +20,7 @@ def files(*folders):
                            cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
     for name in filter(None, names):
         path = ROOT / name
-        if path.is_file() and path != Path(__file__) and path.name != "package-lock.json":
+        if path.is_file() and path != Path(__file__) and path.name != "package-lock.json" and path.suffix != ".png":
             yield name, path.read_text(errors="ignore")
 
 
