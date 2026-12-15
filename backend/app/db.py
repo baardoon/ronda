@@ -72,6 +72,13 @@ MIGRATIONS = [
     DROP TABLE webhooks;
     """,
     "ALTER TABLE hosts ADD COLUMN backup TEXT NOT NULL DEFAULT '';",
+    """
+    CREATE TABLE repositories (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, url TEXT NOT NULL, branch TEXT NOT NULL,
+      login TEXT NOT NULL, secret BLOB, folder TEXT NOT NULL, latest TEXT NOT NULL, approved TEXT,
+      playbooks TEXT NOT NULL DEFAULT '[]', checked REAL NOT NULL, error TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+    ALTER TABLE runs ADD COLUMN playbook TEXT;
+    """,
 ]
 
 

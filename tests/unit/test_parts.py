@@ -164,3 +164,10 @@ def test_replaced_files():
     for mode, path in [("r--p", "/usr/share/x (deleted)"), ("r-xp", "/usr/lib/libssl.so.3"),
                        ("r-xp", "/memfd:jit (deleted)"), ("rwxp", "/tmp/x (deleted)")]:
         assert not stale_services.DELETED.search(line.format(mode, path))
+
+
+def test_the_reason_inside_a_failed_module():
+    from app.runner import _reason
+    inner = {"msg": "The module interpreter '/usr/bin/python3' was not found.", "module_stderr": "not found"}
+    assert _reason({"msg": "The following modules failed to execute: ansible.legacy.setup.",
+                    "failed_modules": {"ansible.legacy.setup": inner}}, "runner_on_failed") == inner["msg"]

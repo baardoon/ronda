@@ -6,6 +6,7 @@
   import Hosts from './pages/Hosts.svelte';
   import Integrations from './pages/Integrations.svelte';
   import Keys from './pages/Keys.svelte';
+  import Playbooks from './pages/Playbooks.svelte';
   import Policies from './pages/Policies.svelte';
   import Run from './pages/Run.svelte';
   import Runs from './pages/Runs.svelte';
@@ -50,6 +51,7 @@
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
+      <a href="#/playbooks" aria-current={at('playbooks')}>{t('playbooks')}</a>
       <a href="#/policies" aria-current={at('policies')}>{t('policies')}</a>
       <a href="#/integrations" aria-current={at('integrations')}>{t('integrations')}</a>
       <a href="#/keys" aria-current={at('keys')}>{t('keys')}</a>
@@ -57,7 +59,7 @@
       {#if app.runs.length}
         <small>{t('recent')}</small>
         {#each app.runs.slice(0, 5) as run (run.id)}
-          <a class="past" href="#/runs/{run.id}"><span>{t('kind_' + run.kind)}</span><i>{when(run.started).split(',')[0]}</i></a>
+          <a class="past" href="#/runs/{run.id}"><span>{run.playbook?.path ?? t('kind_' + run.kind)}</span><i>{when(run.started).split(',')[0]}</i></a>
         {/each}
       {/if}
       <button class="end" onclick={logout}>{t('logout')}<i>{app.user}</i></button>
@@ -68,6 +70,7 @@
       {:else if parts[0] === 'runs'}<Runs />
       {:else if parts[0] === 'keys'}<Keys />
       {:else if parts[0] === 'schedules'}<Schedules />
+      {:else if parts[0] === 'playbooks'}<Playbooks />
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />
       {:else if parts[0] === 'settings'}<Settings />

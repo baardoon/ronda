@@ -29,7 +29,8 @@ def packages(host):
 
 def matrix(state, now, colour=False):
     names = max([4, *map(len, state.hosts)])
-    lines = ["Host".ljust(names) + "  " + "".join(t.ljust(12) for t in map(TITLES.get, state.step_names))]
+    lines = ["Host".ljust(names) + "  " + "".join(
+        (TITLES.get(n) or state.titles.get(n, n))[:11].ljust(12) for n in state.step_names)]
     groups = [[h for h in state.hosts.values() if h.critical == c] for c in (False, True)]
     for critical, hosts in enumerate(groups):
         if critical and hosts:
@@ -56,7 +57,7 @@ def summary(state):
     for host in state.hosts.values():
         if host.message:
             lines.append(f"{host.name}: {host.message}")
-        data = host.steps["restart"].data
+        data = host.steps["restart"].data if "restart" in host.steps else {}
         if data.get("reboot_required"):
             lines.append(f"{host.name}: the system must be rebooted to complete the update.")
         if data.get("not_restarted"):
@@ -78,7 +79,7 @@ class PlainView:
         if kind == "step_finished":
             step = state.hosts[host].steps[event["step"]]
             note = event["message"] or (packages(state.hosts[host]) if event["step"] == "search" else "")
-            print(f"{SYMBOLS[step.status]} {host}  {TITLES[event['step']]}: {step.status}, "
+            print(f"{SYMBOLS[step.status]} {host}  {TITLES.get(event['step'], event['step'])}: {step.status}, "
                   f"{duration(step.seconds)}" + (f". {note}" if note else ""), file=self.out, flush=True)
         elif kind == "run_stopping":
             print(stopping(state), file=self.out, flush=True)

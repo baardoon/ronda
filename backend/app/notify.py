@@ -15,7 +15,7 @@ TEXTS = {
     "en": {
         "search": "Search for updates", "update": "Update", "rollback": "Go back to snapshot",
         "problems": "{0} of {1} hosts with problems", "pending": "{0} packages pending on {1} hosts",
-        "changed": "{0} of {1} hosts updated", "ok": "finished, {0} hosts", "more": "and {0} more",
+        "changed": "{0} of {1} hosts updated", "altered": "changes on {0} of {1} hosts", "ok": "finished, {0} hosts", "more": "and {0} more",
         "unfinished": "it did not finish", "by": "Started by: {0}", "test": "Test message: it works.", "not_started": "{0} did not start",
         "missed": "The application was off at that time.", "busy": "All its hosts were in another run.",
         "no_hosts": "It has no hosts.", "error": "Internal error: see the log of the application.",
@@ -23,7 +23,7 @@ TEXTS = {
     "es": {
         "search": "Buscar actualizaciones", "update": "Actualizar", "rollback": "Volver al snapshot",
         "problems": "{0} de {1} equipos con problemas", "pending": "{0} paquetes pendientes en {1} equipos",
-        "changed": "{0} de {1} equipos actualizados", "ok": "terminado, {0} equipos", "more": "y {0} más",
+        "changed": "{0} de {1} equipos actualizados", "altered": "cambios en {0} de {1} equipos", "ok": "terminado, {0} equipos", "more": "y {0} más",
         "unfinished": "no ha terminado", "by": "Iniciado por: {0}", "test": "Mensaje de prueba: funciona.", "not_started": "{0} no se ha iniciado",
         "missed": "La aplicación estaba apagada a esa hora.", "busy": "Todos sus equipos estaban en otra ejecución.",
         "no_hosts": "No tiene equipos.", "error": "Error interno: mira el registro de la aplicación.",
@@ -31,7 +31,7 @@ TEXTS = {
     "fr": {
         "search": "Rechercher des mises à jour", "update": "Mettre à jour", "rollback": "Revenir au snapshot",
         "problems": "{0} machines sur {1} avec des problèmes", "pending": "{0} paquets en attente sur {1} machines",
-        "changed": "{0} machines sur {1} mises à jour", "ok": "terminé, {0} machines", "more": "et {0} de plus",
+        "changed": "{0} machines sur {1} mises à jour", "altered": "changements sur {0} machines sur {1}", "ok": "terminé, {0} machines", "more": "et {0} de plus",
         "unfinished": "n'est pas allé au bout", "by": "Lancé par : {0}", "test": "Message de test : cela fonctionne.", "not_started": "{0} n'a pas démarré",
         "missed": "L'application était arrêtée à cette heure-là.", "busy": "Toutes ses machines étaient dans une autre exécution.",
         "no_hosts": "Aucune machine.", "error": "Erreur interne : voir le journal de l'application.",
@@ -55,13 +55,14 @@ def describe(state, kind, user, language):
         level, summary = "changes", text["pending"].format(sum(pending.values()), len(pending))
         lines = [f"{name}: {count}" for name, count in pending.items()]
     elif changed and kind != "search":
-        level, summary = "changes", text["changed"].format(len(changed), len(hosts))
+        level, summary = "changes", text["altered" if kind == "playbook" else "changed"].format(len(changed), len(hosts))
         lines = [h.name for h in changed]
     else:
         level, summary, lines = "always", text["ok"].format(len(hosts)), []
     if len(lines) > LISTED:
         lines = [*lines[:LISTED], text["more"].format(len(lines) - LISTED)]
-    return level, f"{text[kind]}: {summary}", [*lines, text["by"].format(user.removeprefix("schedule:"))]
+    what = f"Playbook {state.settings['playbook']}" if kind == "playbook" else text[kind]
+    return level, f"{what}: {summary}", [*lines, text["by"].format(user.removeprefix("schedule:"))]
 
 
 class Notifier:

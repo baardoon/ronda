@@ -55,6 +55,7 @@ class RunState:
     finished: float = 0
     settings: dict = field(default_factory=dict)
     step_names: list = field(default_factory=lambda: list(STEPS))
+    titles: dict = field(default_factory=dict)      # of the columns of a playbook
     hosts: dict = field(default_factory=dict)
 
     def apply(self, event):
@@ -66,6 +67,11 @@ class RunState:
             self.step_names = event["steps"]
             self.hosts = {h["name"]: HostState(h["name"], h["critical"], steps={s: Step() for s in self.step_names})
                           for h in event["hosts"]}
+        elif kind == "step_added":   # playbooks show their columns as they reach them
+            self.step_names = [*self.step_names, event["step"]]
+            self.titles[event["step"]] = event["title"]
+            for each in self.hosts.values():
+                each.steps[event["step"]] = Step()
         elif kind == "run_resumed":
             self.status, self.reason = "running", ""
             for name in event["hosts"]:

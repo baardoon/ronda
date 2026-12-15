@@ -13,6 +13,18 @@ from .inventory import ansible_env
 FILLER = re.compile(r" \*{3,}$", re.M)  # Ansible fills its titles up to 80 columns
 
 
+def safe_ssh(connections):
+    """Unknown host keys are rejected, and nothing waits for an answer."""
+    return {
+        "ANSIBLE_HOST_KEY_CHECKING": "True",
+        "ANSIBLE_SSH_ARGS": "-C -o ControlMaster=auto -o ControlPersist=60s",
+        "ANSIBLE_SSH_EXTRA_ARGS": "-o StrictHostKeyChecking=yes",
+        "ANSIBLE_SSH_CONTROL_PATH_DIR": connections,
+        "SSH_ASKPASS": "/bin/false",
+        "SSH_ASKPASS_REQUIRE": "force",
+    }
+
+
 @dataclass
 class StepResult:
     status: str                       # ok | changed | failed
@@ -78,12 +90,7 @@ class AnsibleStep:
                 cmdline=f"-i {shlex.quote(self.settings.inventory)}",
                 envvars={
                     **ansible_env(),
-                    # Unknown host keys are rejected, and nothing waits for an answer.
-                    "ANSIBLE_HOST_KEY_CHECKING": "True",
-                    "ANSIBLE_SSH_EXTRA_ARGS": "-o StrictHostKeyChecking=yes",
-                    "ANSIBLE_SSH_CONTROL_PATH_DIR": f"{self.connections.name}/{self.generation.get(host, 0)}",
-                    "SSH_ASKPASS": "/bin/false",
-                    "SSH_ASKPASS_REQUIRE": "force",
+                    **safe_ssh(f"{self.connections.name}/{self.generation.get(host, 0)}"),
                     "ANSIBLE_RETRY_FILES_ENABLED": "False",
                 },
                 timeout=self.settings.step_timeout,
@@ -102,6 +109,11 @@ class AnsibleStep:
 
 
 def _reason(res, kind):
+    failed = res.get("failed_modules")
+    if isinstance(failed, dict) and failed:   # gathering facts only says that something failed
+        inner = next(iter(failed.values()))
+        if isinstance(inner, dict):
+            res = {**inner, "stderr": inner.get("stderr") or inner.get("module_stderr")}
     message = str(res.get("msg") or "").strip()
     stderr = str(res.get("stderr") or "").strip().splitlines()
     if kind == "runner_on_unreachable":

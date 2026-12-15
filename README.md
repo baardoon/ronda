@@ -56,6 +56,12 @@ before each update, and you can return to it from the web. It is optional: see
 Without any platform, give the host a **backup command**, such as `restic backup /etc
 /srv`. It runs when there is something to update and, if it fails, nothing is touched.
 
+**Playbooks** runs your own, from a Git repository and as they are. The tags of the
+hosts are the groups, and the columns are the plays and roles. Nothing new runs until
+you have seen the changes and approved that exact version. Add only repositories you
+trust: a playbook can also run code inside the application. Roles and collections that
+are not part of `ansible-core` must be in the repository.
+
 **Policies** say what is updated, whether the snapshot is required, when to reboot
 and whether a failed update goes back on its own. That last one is off by default,
 because going back also loses the data written since the snapshot.

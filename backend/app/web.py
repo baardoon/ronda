@@ -4,8 +4,10 @@ import contextlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
+import uuid
 from importlib.metadata import packages_distributions, version
 from pathlib import Path
 from typing import Annotated, Literal
@@ -17,7 +19,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, fleet, notify, vault
+from . import auth, fleet, notify, repositories, vault
 from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
@@ -36,6 +38,9 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
+
+
+COLUMN = re.compile(r"^c[0-9]{1,5}$")   # of a playbook
 
 
 class Problem(Exception):
@@ -166,6 +171,25 @@ class ChannelBody(Body):
     config: dict[Annotated[str, Field(max_length=32)], Annotated[str, Field(max_length=1000)]] = {}
     secret: str | None = Field(None, max_length=2000)         # None: leave as it is
     wanted: Literal["problems", "changes", "always"] = "problems"
+
+
+class RepositoryBody(Body):
+    name: Text
+    url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500), must(repositories.valid_url)]
+    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200),
+                      must(lambda name: not name or repositories.BRANCH.match(name))] = ""
+    login: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100), must(str.isprintable)] = ""
+    secret: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000), must(str.isprintable)] = ""
+
+
+class Approval(Body):
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+
+
+class NewPlaybookRun(Body):
+    playbook: str = Field(max_length=500)
+    hosts: list[int] = Field(min_length=1, max_length=1000)
+    check: bool = False
 
 
 class BotToken(Body):
@@ -569,7 +593,8 @@ async def delete_snapshot(snapshot_id: int, user: User, request: Request):
 async def list_runs(request: Request, before: float | None = None):
     rows = request.app.state.db.all("SELECT * FROM runs WHERE started < ? ORDER BY started DESC, id DESC LIMIT 50",
                                     before or 1e12)
-    return [{**r, "hosts": list(json.loads(r["hosts"])), "counts": json.loads(r["counts"])} for r in rows]
+    return [{**r, "hosts": list(json.loads(r["hosts"])), "counts": json.loads(r["counts"]),
+             "playbook": r["playbook"] and json.loads(r["playbook"])} for r in rows]
 
 
 @private.post("/runs", status_code=201)
@@ -595,7 +620,8 @@ async def retry_run(run_id: str, body: Retry, user: User, request: Request):
 @private.get("/runs/{run_id}/output")
 async def get_output(run_id: str, host: str, step: str, request: Request, offset: int = 0):
     app = request.app.state
-    if host not in json.loads(app.manager.row(run_id)["hosts"]) or step not in ALL_STEPS or offset < 0:
+    if host not in json.loads(app.manager.row(run_id)["hosts"]) or \
+            not (step in ALL_STEPS or COLUMN.match(step)) or offset < 0:
         raise Problem(404, "not_found")
     return output(app.manager.data_dir, run_id, host, step, offset)
 
@@ -612,6 +638,88 @@ async def stream_run(run_id: str, request: Request):
 
     return StreamingResponse(lines(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+# Playbooks of the user
+
+def repository_of(app, repository_id):
+    row = app.db.one("SELECT * FROM repositories WHERE id = ?", repository_id)
+    if not row:
+        raise Problem(404, "not_found")
+    return row, app.manager.data_dir / "repositories" / row["folder"]
+
+
+@private.get("/repositories")
+async def list_repositories(request: Request):
+    rows = request.app.state.db.all("SELECT id, name, url, branch, latest, approved, playbooks, checked, error"
+                                    " FROM repositories ORDER BY name")
+    return [{**r, "playbooks": json.loads(r["playbooks"])} for r in rows]
+
+
+@private.post("/repositories", status_code=201)
+async def add_repository(body: RepositoryBody, user: User, request: Request):
+    """Nothing is saved until it can be read."""
+    app, name = request.app.state, uuid.uuid4().hex
+    if app.db.one("SELECT 1 FROM repositories WHERE name = ?", body.name):
+        raise Problem(409, "name_taken")
+    folder = app.manager.data_dir / "repositories" / name
+    try:
+        latest = await asyncio.to_thread(repositories.fetch, folder, body.url, body.branch, body.login, body.secret)
+        repository_id = app.db.insert(
+            "repositories", **body.model_dump(exclude={"secret"}), secret=app.vault.encrypt(body.secret),
+            folder=name, latest=latest, checked=time.time(), created=time.time())
+    except BaseException:
+        repositories.remove(folder)
+        raise
+    app.db.audit(user["name"], "repository_added", f"{body.name}: {body.url}")
+    return {"id": repository_id}
+
+
+@private.post("/repositories/{repository_id}/fetch")
+async def fetch_repository(repository_id: int, request: Request):
+    app = request.app.state
+    row, folder = repository_of(app, repository_id)
+    try:
+        latest = await asyncio.to_thread(repositories.fetch, folder, row["url"], row["branch"], row["login"],
+                                         app.vault.decrypt(row["secret"]))
+    except UserError as error:
+        app.db.update("repositories", repository_id, error=str(error), checked=time.time())
+        raise
+    app.db.update("repositories", repository_id, latest=latest, error="", checked=time.time())
+
+
+@private.get("/repositories/{repository_id}/changes")
+async def repository_changes(repository_id: int, request: Request):
+    row, folder = repository_of(request.app.state, repository_id)
+    return await asyncio.to_thread(repositories.changes, folder, row["approved"], row["latest"])
+
+
+@private.post("/repositories/{repository_id}/approve")
+async def approve_repository(repository_id: int, body: Approval, user: User, request: Request):
+    app = request.app.state
+    row, folder = repository_of(app, repository_id)
+    if body.commit != row["latest"]:   # what the person read is no longer the last version
+        raise Problem(409, "changed_since")
+    found = await asyncio.to_thread(repositories.playbooks, folder, body.commit)
+    await asyncio.to_thread(repositories.approve, folder, body.commit)
+    app.db.update("repositories", repository_id, approved=body.commit, playbooks=json.dumps(found))
+    app.db.audit(user["name"], "repository_approved", f"{row['name']}: {body.commit}")
+
+
+@private.post("/repositories/{repository_id}/run", status_code=201)
+async def run_playbook(repository_id: int, body: NewPlaybookRun, user: User, request: Request):
+    app = request.app.state
+    row, _ = repository_of(app, repository_id)
+    return {"id": app.manager.start_playbook(row, body.playbook, body.hosts, body.check, user["name"])}
+
+
+@private.delete("/repositories/{repository_id}")
+async def delete_repository(repository_id: int, user: User, request: Request):
+    app = request.app.state
+    row, folder = repository_of(app, repository_id)
+    app.db.run("DELETE FROM repositories WHERE id = ?", repository_id)
+    await asyncio.to_thread(repositories.remove, folder)
+    app.db.audit(user["name"], "repository_deleted", row["name"])
 
 
 # Schedules
@@ -785,7 +893,8 @@ def problem(status, code, message="", **more):
 def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None):
     data_dir = Path(data_dir).resolve()
     db = Database(data_dir / "app.db")
-    empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "channels"))
+    empty = not any(db.one(f"SELECT 1 FROM {table}") for table in ("keys", "hosts", "integrations", "channels",
+                                                               "repositories"))
     secrets = vault.Vault(key_file or data_dir / "master.key", may_create=empty)
 
     @contextlib.asynccontextmanager

@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM python:3.13-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-client \
+ && apt-get install -y --no-install-recommends openssh-client git \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --no-create-home --home-dir /tmp app \
  && install -d -o app -g app -m 700 /data

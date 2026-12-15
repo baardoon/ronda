@@ -17,6 +17,7 @@ from .inventory import SAFE_NAME, Host
 DNS_NAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*\.?$")
 USER = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*\$?$")
 CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+GROUP = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 UNIT = re.compile(r"^[A-Za-z0-9:_.\\@][A-Za-z0-9:_.\\@-]*$")
 HOST_KEY = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa) ([A-Za-z0-9+/]+=*)$")
 PREFERRED = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa"]
@@ -79,10 +80,20 @@ class _Dumper(yaml.SafeDumper):
 _Dumper.add_representer(str, lambda dumper, text: dumper.represent_scalar("!unsafe", text, style='"'))
 
 
+def tag_groups(rows):
+    """The tags are the groups of a playbook. Ansible does not allow every name."""
+    groups, taken = {}, {r["name"] for r in rows} | {"all", "ungrouped", "localhost"}
+    for row in rows:
+        for tag in json.loads(row["tags"]):
+            if GROUP.match(tag) and tag not in taken:
+                groups.setdefault(tag, {"hosts": {}})["hosts"][row["name"]] = {}
+    return groups
+
+
 class Workspace:
     """Temporary inventory of a run: the only place where secrets are in clear."""
 
-    def __init__(self, rows, vault):
+    def __init__(self, rows, vault, groups=False):
         self.dir = Path(tempfile.mkdtemp(prefix="run-"))
         try:
             hosts, known, self.hosts = {}, [], []
@@ -116,7 +127,10 @@ class Workspace:
                                        restore=row.get("restore")))
             self._write(self.dir / "known_hosts", "".join(known))
             self.inventory = self.dir / "inventory.yml"
-            self._write(self.inventory, yaml.dump({"all": {"hosts": hosts}}, Dumper=_Dumper, sort_keys=False))
+            inventory = {"hosts": hosts}
+            if groups:
+                inventory["children"] = tag_groups(rows)
+            self._write(self.inventory, yaml.dump({"all": inventory}, Dumper=_Dumper, sort_keys=False))
         except BaseException:
             self.close()
             raise

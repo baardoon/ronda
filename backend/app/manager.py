@@ -10,6 +10,8 @@ from .engine import Engine
 from .errors import UserError
 from .fleet import Workspace
 from .integrations import PROVIDERS
+from .playbook_run import PlaybookRun
+from .repositories import export
 from .runner import AnsibleStep, StepResult
 from .state import ROLLBACK, STEPS
 from .store import Redactor, Run, open_run
@@ -34,6 +36,7 @@ class InUse(UserError):
 class Manager:
     def __init__(self, db, vault, data_dir, run_step=None):
         self.db, self.vault, self.data_dir, self.run_step = db, vault, data_dir, run_step
+        self.launch = None      # tests replace Ansible here
         self.active = {}        # run id -> Engine
         self.tasks = set()
         self.closing = False
@@ -68,14 +71,14 @@ class Manager:
             raise UserError("The integration no longer exists.")
         return PROVIDERS[saved["kind"]](json.loads(saved["config"]), self.vault.decrypt(saved["secret"]))
 
-    def _launch(self, rows, build):
+    def _launch(self, rows, build, groups=False):
         if self.closing:
             raise UserError("The application is shutting down.")
-        workspace = Workspace(rows, self.vault)
+        workspace = Workspace(rows, self.vault, groups)
         try:
             limits = {k: v for k, v in self.settings().items() if k != "snapshot_days"}
             settings = load_settings(data_dir=str(self.data_dir), inventory=str(workspace.inventory), **limits)
-            engine = build(settings, workspace.hosts)
+            engine = build(settings, workspace)
         except BaseException:
             workspace.close()
             raise
@@ -94,11 +97,33 @@ class Manager:
             self._restore(rows[0], snapshot)
         elif not any(r["provider"] and r["snapshot"] != "never" or r["snapshot"] == "always" for r in rows):
             steps = tuple(s for s in steps if s != "snapshot")
-        run_id = self._launch(rows, lambda settings, hosts: Engine.start(
-            settings, hosts, steps=steps, run_step=self.run_step))
+        run_id = self._launch(rows, lambda settings, workspace: Engine.start(
+            settings, workspace.hosts, steps=steps, run_step=self.run_step))
         self.db.insert("runs", id=run_id, kind=kind, user=user, status="running", started=time.time(),
                        hosts=json.dumps({r["name"]: r["id"] for r in rows}), snapshot_id=snapshot and snapshot["id"])
         self.db.audit(user, kind, f"{run_id}: {', '.join(r['name'] for r in rows)}")
+        return run_id
+
+    def start_playbook(self, repository, path, ids, check, user):
+        """Only the approved version, even if there is a newer one."""
+        if not repository["approved"] or path not in json.loads(repository["playbooks"]):
+            raise UserError("The playbook is not in the approved version.")
+        rows = [r for r in self._rows(ids) if not r["is_self"]]
+        if not rows:
+            raise UserError("This application runs there.")
+
+        def build(settings, workspace):
+            files = workspace.dir / "files"
+            files.mkdir(mode=0o700)
+            export(self.data_dir / "repositories" / repository["folder"], repository["approved"], files)
+            return PlaybookRun(dataclasses.replace(settings, playbooks_dir=str(files)), workspace.hosts, path, check,
+                               **({"launch": self.launch} if self.launch else {}))
+        run_id = self._launch(rows, build, groups=True)
+        self.db.insert("runs", id=run_id, kind="playbook", user=user, status="running", started=time.time(),
+                       hosts=json.dumps({r["name"]: r["id"] for r in rows}),
+                       playbook=json.dumps({"repository": repository["id"], "name": repository["name"], "path": path,
+                                            "commit": repository["approved"], "check": check}))
+        self.db.audit(user, "playbook", f"{run_id}: {path}, {', '.join(r['name'] for r in rows)}")
         return run_id
 
     def _restore(self, row, snapshot):
@@ -114,6 +139,8 @@ class Manager:
         saved = self.row(run_id)
         if run_id in self.active:
             raise InUse("The run has not finished.")
+        if saved["kind"] == "playbook":
+            raise UserError("A playbook cannot continue halfway: run it again.")
         run = open_run(self.data_dir, run_id)
         names = names or [n for n, h in run.state.hosts.items() if h.status in ("failed", "interrupted")]
         ids = json.loads(saved["hosts"])
@@ -127,7 +154,8 @@ class Manager:
             if not snapshot:
                 raise UserError("The snapshot no longer exists.")
             self._restore(rows[0], snapshot)
-        self._launch(rows, lambda settings, hosts: Engine.retry(settings, hosts, run, names, run_step=self.run_step))
+        self._launch(rows, lambda settings, workspace: Engine.retry(
+            settings, workspace.hosts, run, names, run_step=self.run_step))
         self.db.update("runs", run_id, status="running", finished=None)
         self.db.audit(user, "retry", f"{run_id}: {', '.join(names)}")
 
@@ -147,6 +175,7 @@ class Manager:
         engine = self.active.get(run_id)
         state = engine.run.state if engine else open_run(self.data_dir, run_id).state
         return {**header(state), "kind": saved["kind"], "user": saved["user"],
+                "playbook": saved["playbook"] and json.loads(saved["playbook"]),
                 "hosts": [dataclasses.asdict(h) for h in state.hosts.values()]}
 
     async def _follow(self, engine, workspace):
@@ -184,7 +213,7 @@ class Manager:
             message = {"run": header(state)}
             if "host" in event:
                 message["host"] = dataclasses.asdict(state.hosts[event["host"]])
-            if kind in ("run_started", "run_resumed"):
+            if kind in ("run_started", "run_resumed", "step_added"):
                 message["hosts"] = [dataclasses.asdict(h) for h in state.hosts.values()]
             if kind == "step_finished" and event["data"].get("snapshot"):
                 self._save_snapshot(engine, event)
@@ -241,7 +270,7 @@ class Manager:
     def _update_host(self, run_id, host):
         """What the list of hosts shows comes from the last time each one was visited."""
         saved = self.db.one("SELECT hosts FROM runs WHERE id = ?", run_id)
-        if not saved or host.status in ("skipped", "not_started"):
+        if not saved or host.status in ("skipped", "not_started") or "search" not in host.steps:
             return
         values = {"status": "failed" if host.status in ("failed", "reverted") else "ok", "message": host.message}
         search = host.steps["search"]
@@ -329,7 +358,8 @@ class Manager:
 
 def header(state):
     return {"id": state.id, "status": state.status, "reason": state.reason, "started": state.started,
-            "finished": state.finished, "steps": state.step_names}
+            "finished": state.finished, "steps": state.step_names,
+            "titles": state.titles}
 
 
 def output(data_dir, run_id, host, step, offset):

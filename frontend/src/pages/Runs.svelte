@@ -17,7 +17,7 @@
     <div class="row cols"><span>{t('runs')}</span><span>{t('result')}</span><span>{t('hosts')}</span><span class="extra">{t('started')}</span><span class="extra">{t('duration')}</span><span class="extra">{t('by')}</span></div>
     {#each runs as run (run.id)}
       <a class="row" href="#/runs/{run.id}">
-        <span>{t('kind_' + run.kind)}</span>
+        <span title={run.playbook?.name}>{run.playbook?.path ?? t('kind_' + run.kind)}</span>
         <span class="state {run.status}"><Icon status={run.status} />{t('run_' + run.status)}</span>
         <span title={run.hosts.join(', ')}>{run.hosts.length === 1 ? run.hosts[0] : run.hosts.length}</span>
         <span class="mid extra">{when(run.started)}</span><span class="mid extra">{run.finished ? duration(run.finished - run.started) : ''}</span><span class="mid extra">{who(run.user)}</span>

@@ -1,12 +1,15 @@
 <script>
   import { tick } from 'svelte';
   import { api, app, duration, refresh, t, when, who, tr } from '../lib/app.svelte.js';
+  import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
   let { id, onfind } = $props();
   let run = $state(null), hosts = $state([]), meta = $state({}), error = $state(''), lost = $state(false);
-  let returning = $state(false);
+  let returning = $state(false), cutting = $state(false);
+  // The columns of a playbook are its own plays and roles.
+  const title = (s, prefix = 'long_') => run.titles?.[s] ?? t(prefix + s);
   let filter = $state('all'), sel = $state(null), raw = $state(false), now = $state(Date.now() / 1000);
   let text = $state(''), next = 0, loading = false, again = false, source;
 
@@ -51,7 +54,7 @@
 
   // Show something useful without a click: the failure, or what is in progress.
   function first() {
-    if (sel || !hosts.length || innerWidth <= 860) return;
+    if (sel || !hosts.length || !run.steps.length || innerWidth <= 860) return;
     const h = hosts.find((x) => x.status === 'failed') ?? hosts.find((x) => x.status === 'running') ?? hosts[0];
     pick(h.name, stepOf(h));
   }
@@ -84,7 +87,7 @@
   const stop = () => act(() => api('POST', `/runs/${id}/stop`));
   const retry = (names) => act(async () => { await api('POST', `/runs/${id}/retry`, { hosts: names }); connect(); await refresh(); });
   const time = (s) => (s.status === 'running' ? duration(now - s.started) : ['ok', 'changed', 'failed'].includes(s.status) ? duration(s.seconds) : '');
-  const retryable = (h) => !live && ['failed', 'interrupted', 'not_started'].includes(h.status);
+  const retryable = (h) => !live && !meta.playbook && ['failed', 'interrupted', 'not_started'].includes(h.status);
 
   async function keys(e) {
     const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
@@ -103,15 +106,16 @@
 <div class="bar">
   <p><a href="#/runs">{t('runs')}</a> / <span>{id}</span></p>
   <button class="btn" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
-  {#if live}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>
-  {:else if failed.length}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
+  {#if live}<button class="btn" disabled={!!run.reason} onclick={() => (meta.playbook ? (cutting = true) : stop())}>{t('stop')}</button>
+  {:else if failed.length && !meta.playbook}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
 </div>
 {#if !run}<p class="none" class:error>{error || t('loading')}</p>{:else}
   <div class="head">
-    <h1>{t('kind_' + meta.kind)}</h1>
+    <h1>{meta.playbook?.path ?? t('kind_' + meta.kind)}</h1>
     <div class="facts">
       <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
       <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {who(meta.user)}</span>
+      {#if meta.playbook}<span>{meta.playbook.name}, {meta.playbook.commit.slice(0, 7)}</span>{#if meta.playbook.check}<span>{t('simulation')}</span>{/if}{/if}
       {#if lost}<span class="error">{t('offline')}</span>{/if}
       {#if error}<span class="error" role="alert">{error}</span>{/if}
     </div>
@@ -123,16 +127,16 @@
   </div>
   <div class="work" class:wide={!host}>
     <div class="grid">
-      <div class="row cols matrix" style:--n={run.steps.length}><span>{t('hosts')}</span>{#each run.steps as s}<span title={t('long_' + s)}>{t('step_' + s)}</span>{/each}</div>
+      <div class="row cols matrix" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}><span>{t('hosts')}</span>{#each run.steps as s}<span title={title(s)}>{title(s, 'step_')}</span>{/each}</div>
       {#each [false, true] as critical}
         {@const group = shown.filter((h) => h.critical === critical)}
         {#if group.length && critical}<div class="group">{t('critical')}<span>{t('critical_hint')}</span></div>{/if}
         {#each group as h (h.name)}
-          <div class="row matrix" style:--n={run.steps.length}>
+          <div class="row matrix" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}>
             <span>{h.name}</span>
             {#each run.steps as s}
               {@const c = h.steps[s]}
-              <button class="cell {c.status}" aria-pressed={sel?.host === h.name && sel.step === s} aria-label="{h.name}, {t('long_' + s)}: {t('s_' + c.status)}"
+              <button class="cell {c.status}" aria-pressed={sel?.host === h.name && sel.step === s} aria-label="{h.name}, {title(s)}: {t('s_' + c.status)}"
                 onclick={() => { chosen = true; pick(h.name, s); }}><Icon status={c.status} /><span>{time(c)}</span></button>
             {/each}
           </div>
@@ -141,9 +145,9 @@
       {#if !shown.length}<p class="none">{t('none_match')}</p>{/if}
     </div>
     {#if host && step}
-      <section class="det" aria-label={t('long_' + sel.step)}>
+      <section class="det" aria-label={title(sel.step)}>
         <div class="dh">
-          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{t('long_' + sel.step)}<button class="close" onclick={() => (sel = null)}>{t('close')}</button></h2>
+          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={() => (sel = null)}>{t('close')}</button></h2>
           <p>{host.name}. {t('s_' + step.status)}{time(step) && ', ' + time(step)}</p>
           {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{tr(step.message)}</p>
           {:else if host.message && step.status === 'waiting'}<p>{tr(host.message)}</p>{/if}
@@ -164,21 +168,23 @@
           {#if listed}<p class="sub">{t('packages_n', packages.length)}</p><Packages {packages} />
           {:else if text}<p class="sub">{t('output')}</p><pre>{text}</pre>
           {:else if step.status === 'waiting'}<p class="sub">{!live || host.status === 'failed' ? t('not_reached') : host.status === 'running' ? t('waits_step') : host.critical ? t('waits_critical') : t('waits_slot')}</p>
-          {:else if step.status === 'skipped'}<p class="sub">{sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
+          {:else if step.status === 'skipped'}<p class="sub">{meta.playbook ? t('nothing_here') : sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
         </div>
       </section>
     {/if}
   </div>
 {/if}
 {#if returning && snapshot}<Rollback host={saved} {snapshot} onclose={() => (returning = false)} />{/if}
+{#if cutting}<Dialog title={t('cut_title')} text={t('cut_text')} action={t('stop')} danger onconfirm={() => api('POST', `/runs/${id}/stop`)} onclose={() => (cutting = false)} />{/if}
 
 <style>
-  .matrix{grid-template-columns:minmax(110px,1.5fr) repeat(var(--n),minmax(0,1fr));align-items:stretch}
+  .matrix{grid-template-columns:minmax(110px,1.5fr) repeat(var(--n),minmax(var(--w),1fr));align-items:stretch}
+  .matrix{min-width:100%;width:max-content}
   .matrix>span{align-self:center}
   .cols>span:not(:first-child){padding-inline-start:8px}
   .cell{display:flex;align-items:center;gap:7px;padding:0 8px;color:var(--mid);border-radius:5px;margin:2px 0}
   .cell:hover{background:var(--sel)}
   .cell[aria-pressed=true]{background:var(--sel);box-shadow:inset 0 0 0 1px var(--low)}
   .cell.running,.cell.failed{color:var(--ink)}
-  @media(max-width:600px){.matrix{min-height:44px;grid-template-columns:minmax(96px,1.8fr) repeat(var(--n),minmax(0,1fr))}.cell{justify-content:center;padding:0}.cell span{display:none}.cols>span:not(:first-child){padding:0 2px;text-align:center}}
+  @media(max-width:600px){.matrix{min-height:44px;grid-template-columns:minmax(96px,1.8fr) repeat(var(--n),minmax(var(--w),1fr))}.cell{justify-content:center;padding:0}.cell span{display:none}.cols>span:not(:first-child){padding:0 2px;text-align:center}}
 </style>
