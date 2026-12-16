@@ -79,19 +79,23 @@ with the Ansible Vault password, and stop between two tasks.
 
 **Policies** say what is updated, whether the snapshot is required, when to reboot
 and whether a failed update goes back on its own. That last one is off by default,
-because going back also loses the data written since the snapshot.
+because going back also loses the data written since the snapshot. They can also stop
+an update that would remove packages, leave some services without restarting, and clean
+up afterwards.
 
 ## On its own
 
 **Schedules** search or update on the days and at the time you choose, for all the
 hosts, the ones with a tag, or a list. Critical hosts still go last, and it stops
-after several failures in a row. If the application was off at that time, the run
+after several failures in a row. They can be limited to some weeks of the month and to
+a time after which no more hosts start. If the application was off at that time, the run
 is not started late: it waits for the next one, and tells you.
 
 **Notifications**, in Settings, tell you when something fails, or also when there are
-updates, by email, Telegram, ntfy or a webhook. Slack, Discord, Mattermost and similar
-services understand the webhook as it is. Others can read its JSON: `event`, `title`,
-`message` and `run`, with the result of each host.
+updates, by email, Telegram, ntfy or a webhook. Slack and Discord get their own format;
+Mattermost and similar services show the text. Others can read the JSON: `event`,
+`title`, `message`, `sections` and `run`, with the result of each host. A schedule can
+also send a **report** of how all the hosts are, every week for example.
 
 Start with a schedule that only searches. Before one that updates, give the hosts
 checks and a snapshot: nobody will be watching.
@@ -149,7 +153,11 @@ Set them in the inventory, for a host or a group. Defaults are in
 | `update_backup` | Command that backs up the host before updating. If it fails, it is not updated |
 | `update_security_only` | Only packages from a security repository |
 | `update_exclude` | Packages left as they are. Accepts wildcards |
-| `update_reboot` | `never` (only says it) or `needed` |
+| `update_reboot` | `never` (only says it), `needed` or `always` (after each update) |
+| `update_platforms` | Products to recognise by one of their packages, only to say which system it is |
+| `update_removals` | `allow`, or `stop`: no update if it would remove packages |
+| `update_clean` | Afterwards, remove what no package needs and the downloads. Default: no |
+| `update_restart` | `false`: no service is restarted, only reported |
 | `update_snapshot` | `available`, `always` (no update without it) or `never` |
 | `update_snapshot_ref` | How the platform calls the host. Default: its name |
 | `update_auto_rollback` | Go back if the update fails. **Undoes data too.** Default: no |
@@ -157,7 +165,8 @@ Set them in the inventory, for a host or a group. Defaults are in
 | `update_self` | The machine running this tool, or its hypervisor: searched, never updated |
 | `update_min_free_mb` | Free space required, per path |
 | `update_restart_services` | Always restarted after an upgrade |
-| `update_restart_exclude` | Never restarted, only reported |
+| `update_restart_exclude` | Never restarted, only reported. Replaces the list of the role |
+| `update_restart_exclude_more` | The same, added to that list |
 
 ### Run settings
 

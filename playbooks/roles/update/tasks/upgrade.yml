@@ -16,7 +16,21 @@
         exclude: "{{ update_exclude }}"
       register: update_plan
 
+    - name: Check that nothing would be removed
+      ansible.builtin.assert:
+        that: update_plan.removals | length == 0
+        fail_msg: "The update would remove: {{ update_plan.removals | join(', ') }}."
+        quiet: true
+      when: update_removals == 'stop'
+
     - name: Upgrade packages, keeping the existing configuration
       ansible.builtin.command:
         argv: "{{ update_plan.command }}"
       when: (update_plan.packages + update_plan.removals) | length > 0
+
+    - name: Remove what nobody needs any more
+      packages:
+        action: clean
+        lock_timeout: "{{ update_lock_timeout }}"
+      ignore_errors: true     # it is already updated: the rest must go on
+      when: update_clean and (update_plan.packages + update_plan.removals) | length > 0

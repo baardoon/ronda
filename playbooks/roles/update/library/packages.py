@@ -3,6 +3,7 @@
 
   ready    fail unless it can be used safely: space, locks and no broken packages
   pending  what an upgrade would do, and the command that does it
+  clean    remove what was installed for something that is gone, and the downloads
 """
 import fcntl
 import fnmatch
@@ -112,6 +113,10 @@ class Apt:
         command = ["apt-get", "-y", "-q", *(x for option in options for x in ("-o", option)), *arguments]
         return packages, removals, left_out, command, text
 
+    def cleaning(self):
+        wait = ["-o", "DPkg::Lock::Timeout=%d" % self.lock_timeout]
+        return [["apt-get", "-y", "-q", *wait, "autoremove"], ["apt-get", "-q", *wait, "clean"]]
+
 
 class Dnf:
     """DNF 4 and 5. RPM already keeps the configuration that was edited."""
@@ -153,17 +158,20 @@ class Dnf:
 
     @staticmethod
     def removals(text):
-        """From the summary of a transaction. A replaced package is also removed."""
-        names, removing = [], False
+        """From the summary of a transaction. A package replaced by another is also removed, but not
+        the old version of one that comes in: DNF 5 lists it too, and an old kernel gives way to the new."""
+        gone, coming, part = set(), set(), ""
         for line in text.splitlines():
             words = line.split()
             if line and not line[0].isspace():
-                removing = line.startswith("Removing")
+                part = words[0].rstrip(":")
             elif words and words[0] == "replacing":
-                names.append(re.sub(r"\.\w+$", "", words[1]))
-            elif words and removing:
-                names.append(words[0])
-        return sorted(set(names))
+                gone.add(re.sub(r"\.\w+$", "", words[1]))
+            elif words and part == "Removing":
+                gone.add(words[0])
+            elif words and part in ("Installing", "Upgrading", "Downgrading", "Reinstalling"):
+                coming.add(words[0])
+        return sorted(gone - coming)
 
     def pending(self, security_only, exclude):
         query = run("dnf", "-q", "repoquery", "--upgrades", "--latest-limit=1", "--qf", "%{name}|%{evr}|%{arch}\n")
@@ -189,6 +197,9 @@ class Dnf:
         for package in packages:
             del package["arch"]
         return packages, self.removals(plan.stdout), left_out, ["dnf", "-y", *arguments], text
+
+    def cleaning(self):
+        return [["dnf", "-y", "autoremove"], ["dnf", "clean", "packages"]]
 
 
 class Apk:
@@ -244,6 +255,10 @@ class Apk:
                     raise Problem("Excluded, but other updates need it: %s." % ", ".join(forced))
         return packages, removals, left_out, [*self.base, "upgrade", *names], text
 
+    def cleaning(self):
+        # It already removes what is not needed. Cleaning fails where nothing is kept.
+        return [[*self.base, "cache", "clean"]] if os.path.isdir("/etc/apk/cache") else []
+
 
 def locked(paths):
     for path in filter(os.path.exists, paths):
@@ -275,7 +290,7 @@ def ready(manager, min_free_mb, lock_timeout):
 
 def main():
     module = AnsibleModule(argument_spec={
-        "action": {"choices": ["ready", "pending"], "required": True},
+        "action": {"choices": ["ready", "pending", "clean"], "required": True},
         "min_free_mb": {"type": "dict", "default": {}},
         "lock_timeout": {"type": "int", "default": 60},
         "repair": {"type": "bool", "default": False},
@@ -289,6 +304,14 @@ def main():
         if options["action"] == "ready":
             ready(manager, options["min_free_mb"], options["lock_timeout"])
             module.exit_json(changed=False)
+        if options["action"] == "clean":
+            text = ""
+            for command in manager.cleaning():
+                done = run(*command)
+                text += done.stdout
+                if done.returncode:
+                    raise Problem("The host was updated, but it could not be cleaned.", done)
+            module.exit_json(changed=True, stdout=text)
         repaired = manager.repair() if options["repair"] else ""
         if options["refresh"]:
             manager.refresh()

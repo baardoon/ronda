@@ -414,3 +414,37 @@ def test_a_stranger_cannot_fill_the_memory(client):
     for number in range(9_000):
         attempts.failed(number)
     assert attempts.blocked("owner") and len(attempts.failures) <= 10_001
+
+
+def test_tags_of_several(client):
+    a, b = add(client, "a", tags=["x"]), add(client, "b", address="192.0.2.2", tags=["x", "y"])
+    assert client.post("/api/hosts/tags", json={"hosts": [a, b], "add": ["auto", "y"], "remove": ["x"]}).status_code == 200
+    assert {h["name"]: h["tags"] for h in client.get("/api/hosts").json()} == {"a": ["auto", "y"], "b": ["y", "auto"]}
+    assert client.post("/api/hosts/tags", json={"hosts": [a, 99], "add": ["z"]}).status_code == 404
+    assert client.post("/api/hosts/tags", json={"hosts": [a], "add": ["p,q"]}).status_code == 422
+    many = [f"t{n}" for n in range(19)]
+    assert client.post("/api/hosts/tags", json={"hosts": [a, b], "add": many}).json()["field"] == "tags"
+    assert client.get("/api/hosts").json()[0]["tags"] == ["auto", "y"]
+
+
+def test_which_system_it_is(web):
+    class Steps(FakeSteps):
+        def __call__(self, host, step, *rest, **more):
+            result = super().__call__(host, step, *rest, **more)
+            if step == "check_before":
+                result.data = {"system": {"id": "debian", "name": "Debian 13.2"}}
+            return result
+    client = web(Steps())
+    sign_up(client)
+    one, two = add(client, "a"), add(client, "b", address="192.0.2.2")
+    assert client.get("/api/hosts").json()[0]["os"] == {}
+    finish(client, start(client, "search", one))
+    client.post(f"/api/hosts/{two}/test")
+    assert [h["os"]["id"] for h in client.get("/api/hosts").json()] == ["debian", "debian"]
+    client.put(f"/api/hosts/{one}", json=host(client, "a", system="windows", user="ops", sudo_password=""))
+    assert client.get("/api/hosts").json()[0]["os"] == {}
+    assert client.get("/api/session").json()["license"] == "MIT"
+    client.put(f"/api/hosts/{one}", json=host(client, "a", icon="esxi"))
+    assert client.get("/api/hosts").json()[0]["icon"] == "esxi"
+    assert {"esxi", "truenas"} <= {p["id"] for p in client.get("/api/session").json()["platforms"]}
+    assert client.put(f"/api/hosts/{one}", json=host(client, "a", icon='"><')).status_code == 422

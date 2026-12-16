@@ -2,6 +2,7 @@
 import time
 
 import pytest
+import yaml
 from fake_pve import TOKEN, FakePVE
 from helpers import FakeProvider, FakeSteps, make_hosts
 from test_web import add, client, finish, host, web  # noqa: F401
@@ -11,7 +12,9 @@ import packages
 from app import manager as manager_module
 from app.engine import Engine
 from app.errors import UserError
+from app.fleet import Workspace
 from app.integrations.proxmox import Proxmox
+from app.manager import ROWS
 from app.runner import StepResult
 
 SECRET = TOKEN.rpartition("=")[2]
@@ -289,3 +292,22 @@ def test_containers(monkeypatch, state, expected):
     monkeypatch.setattr(health_check.shutil, "which", lambda name: name == "docker")
     monkeypatch.setattr(health_check.subprocess, "run", lambda *a, **k: done)
     assert health_check.problem({"type": "container", "name": "web"}, 1) == expected
+
+
+def test_more_options_of_a_policy(client):
+    options = {"removals": "stop", "restart_services": False, "keep_services": ["postgresql*", "user@1000"], "clean": True,
+               "min_free_mb": 2000, "check_seconds": 120, "reboot": "always"}
+    number = client.post("/api/policies", json={"name": "Slow", **options}).json()["id"]
+    saved = next(p for p in client.get("/api/policies").json() if p["id"] == number)
+    assert {name: saved[name] for name in options} == options
+    add(client, policy_id=number)
+    state = client.app.state
+    workspace = Workspace(client.portal.call(state.db.all, ROWS), state.vault)
+    yaml.SafeLoader.add_constructor("!unsafe", lambda loader, node: node.value)
+    values = yaml.safe_load(workspace.inventory.read_text())["all"]["hosts"]["web1"]
+    workspace.close()
+    assert values["update_min_free_mb"] == {"/": 2000, "/boot": 100} and values["update_check_retries"] == 25
+    assert (values["update_removals"], values["update_restart"], values["update_clean"], values["update_reboot"]) == ("stop", False, True, "always")
+    assert values["update_restart_exclude_more"] == ["postgresql*", "user@1000"]
+    for wrong in ({"check_seconds": 9999}, {"min_free_mb": 0}, {"keep_services": ["{{ x }}"]}, {"removals": "x"}):
+        assert client.post("/api/policies", json={"name": "x", **wrong}).status_code == 422

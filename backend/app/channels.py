@@ -1,12 +1,13 @@
 """Where notifications are sent. Each channel declares its fields, and the interface
 builds its form from them. No error includes an address or a secret."""
+import html
 import http.client
 import json
 import re
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid, parseaddr
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from urllib.parse import urlsplit
 
 from .errors import UserError
@@ -58,6 +59,68 @@ def post(url, payload, headers=None):
         raise UserError(f"The server answered {status}.")
 
 
+# How a message looks. First the title, which says it all; then one line; then short lists.
+
+COLOURS = {"bad": "#cf3434", "news": "#b07a00", "good": "#23834a"}
+
+
+def lines_of(items):
+    """Names alone share a line; with something to say, each has its own."""
+    alone = [i["name"] for i in items if i["name"] and not i["detail"]]
+    rest = [i["detail"] for i in items if not i["name"]]
+    told = [(i["name"], i["detail"]) for i in items if i["name"] and i["detail"]]
+    return ", ".join(alone), told, rest
+
+
+def drawn(lead, sections, mark, quote=lambda text: text, strong=lambda text: text):
+    """In lines, with the marks of each service."""
+    lines = [quote(lead)] if lead else []
+    for part in sections:
+        alone, told, rest = lines_of(part["items"])
+        lines += ["", strong(quote(part["title"]))]
+        if alone:
+            lines.append(quote(alone))
+        lines += [f"{mark} {quote(name)}: {quote(detail)}" for name, detail in told]
+        lines += [quote(text) for text in rest]
+    return lines
+
+
+def plain(lead, sections):
+    return "\n".join(drawn(lead, [{"title": t, "items": [{"name": n, "detail": d} for n, d in items]} for t, items in sections], "-")).strip()
+
+
+def fitting(lines, limit):
+    """Whole lines, so that no mark is left open."""
+    kept, size = [], 0
+    for line in lines:
+        size += len(line) + 1
+        if size > limit:
+            return [*kept, "..."]
+        kept.append(line)
+    return kept
+
+
+def page(payload):
+    """The message as a page for the mail. The styles go in each element: many programs ignore the rest."""
+    e, colour = html.escape, COLOURS[payload["tone"]]
+    parts = []
+    for part in payload["sections"]:
+        alone, told, rest = lines_of(part["items"])
+        rows = "".join(f'<tr><td style="padding:7px 16px 7px 0;border-top:1px solid #e7e7e8;font-weight:600;vertical-align:top;white-space:nowrap">{e(n)}</td>'
+                       f'<td style="padding:7px 0;border-top:1px solid #e7e7e8;color:#5d5d62;width:100%">{e(d)}</td></tr>' for n, d in told)
+        parts.append(f'<p style="margin:22px 0 6px;font-size:13px;color:#6b6b70">{e(part["title"])}</p>'
+                     + (f'<p style="margin:0">{e(alone)}</p>' if alone else "")
+                     + (f'<table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;font-size:14px;border-collapse:collapse">{rows}</table>' if rows else "")
+                     + "".join(f'<p style="margin:6px 0 0;color:#6b6b70">{e(text)}</p>' for text in rest))
+    link = f'<p style="margin:26px 0 0"><a href="{e(payload["link"])}" style="display:inline-block;padding:8px 16px;border-radius:6px;background:#1b1b1c;color:#ffffff;text-decoration:none;font-weight:600">{e(payload["open"])}</a></p>' if payload["link"] else ""
+    return ('<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f5f5f5">'
+            '<div style="max-width:560px;margin:0 auto;padding:24px 26px;background:#ffffff;border:1px solid #e7e7e8;'
+            f'border-top:3px solid {colour};font:14px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1b1b1c;overflow-wrap:anywhere">'
+            f'<h1 style="margin:0;font-size:19px;line-height:1.3">{e(payload["title"])}</h1>'
+            f'<p style="margin:4px 0 0;color:#5d5d62">{e(payload["lead"])}</p>{"".join(parts)}{link}</div>'
+            f'<p style="max-width:560px;margin:12px auto 0;font:12px sans-serif;color:#6b6b70">{e(payload["app"])}</p></body></html>')
+
+
 class Webhook:
     fields = [{"name": "url", "secret": True, "example": "https://"}]
     place = ()
@@ -72,7 +135,28 @@ class Webhook:
 
     @staticmethod
     def send(config, secret, payload):
+        host = (urlsplit(secret).hostname or "").lower()
+        if host == "hooks.slack.com":
+            payload = Webhook.slack(payload)
+        elif host in ("discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"):
+            payload = Webhook.discord(payload)
         post(secret, payload)
+
+    @staticmethod
+    def slack(payload):
+        quote = lambda text: html.escape(text, quote=False)  # noqa: E731
+        lines = drawn(payload["lead"], payload["sections"], "\u2022", quote, lambda text: f"*{text}*")
+        return {"attachments": [{"color": COLOURS[payload["tone"]], "fallback": quote(payload["title"]), "title": quote(payload["title"]),
+                                 **({"title_link": payload["link"]} if payload["link"] else {}),
+                                 "text": "\n".join(fitting(lines, 2900)), "mrkdwn_in": ["text"], "footer": payload["app"]}]}
+
+    @staticmethod
+    def discord(payload):
+        quote = lambda text: re.sub(r"([\\*_~`|>\[\]#])", r"\\\1", text)  # noqa: E731
+        lines = drawn(payload["lead"], payload["sections"], "-", quote, lambda text: f"**{text}**")
+        return {"allowed_mentions": {"parse": []}, "username": payload["app"], "embeds": [{
+            "title": payload["title"][:250], "description": "\n".join(fitting(lines, 3900)), "color": int(COLOURS[payload["tone"]][1:], 16),
+            **({"url": payload["link"]} if payload["link"] else {})}]}
 
 
 class Telegram:
@@ -101,7 +185,15 @@ class Telegram:
 
     @classmethod
     def send(cls, config, secret, payload):
-        cls.call(secret, "sendMessage", {"chat_id": config["chat"], "text": payload["text"],
+        quote = lambda text: html.escape(text, quote=False)  # noqa: E731
+        lines = [f"<b>{quote(payload['title'])}</b>",
+                 *drawn(payload["lead"], payload["sections"], "\u2022", quote, lambda text: f"<b>{text}</b>")]
+        lines = fitting(lines, 3700)
+        if payload["link"]:
+            lines += ["", f'<a href="{html.escape(payload["link"])}">{quote(payload["open"])}</a>']
+        # Only problems make a sound.
+        cls.call(secret, "sendMessage", {"chat_id": config["chat"], "text": "\n".join(lines), "parse_mode": "HTML",
+                                         "disable_notification": payload["tone"] != "bad",
                                          "link_preview_options": {"is_disabled": True}})
 
     @classmethod
@@ -137,7 +229,8 @@ class Ntfy:
     @staticmethod
     def send(config, secret, payload):
         post(config["server"], {"topic": config["topic"], "title": payload["title"], "message": payload["message"],
-                                "priority": 4 if payload["problem"] else 3},
+                                "priority": {"bad": 4, "news": 3, "good": 2}[payload["tone"]],
+                                **({"click": payload["link"]} if payload["link"] else {})},
              {"Authorization": f"Bearer {secret}"} if secret else None)
 
 
@@ -175,10 +268,12 @@ class Email:
     @staticmethod
     def send(config, secret, payload):
         mail = EmailMessage()
-        mail["Subject"], mail["From"], mail["To"] = payload["title"], config["sender"], Email.detail(config, "")
+        mail["Subject"], mail["To"] = payload["title"], Email.detail(config, "")
+        mail["From"] = formataddr((payload["app"], config["sender"]))
         mail["Date"], mail["Message-ID"] = formatdate(localtime=False), make_msgid(domain=config["sender"].partition("@")[2])
         mail["Auto-Submitted"] = "auto-generated"
-        mail.set_content(payload["message"])
+        mail.set_content(payload["message"] + (f"\n\n{payload['link']}" if payload["link"] else ""))
+        mail.add_alternative(page(payload), subtype="html")
         context, where = ssl.create_default_context(), (config["host"], int(config["port"]))
         try:
             if config["security"] == "tls":

@@ -26,7 +26,8 @@ DEFAULTS = {"parallel": 3, "max_consecutive_failures": 3, "step_timeout": 3600, 
 WINDOWS_TIMEOUT = 4 * 3600
 LIMITS = {"parallel": (1, 50), "max_consecutive_failures": (0, 1000), "step_timeout": (60, 86400),
           "snapshot_days": (0, 365)}   # 0: never deleted
-ROWS = """SELECT hosts.*, keys.private, security_only, exclude, snapshot, auto_rollback, policies.reboot AS reboot_policy
+ROWS = """SELECT hosts.*, keys.private, security_only, exclude, snapshot, auto_rollback, policies.reboot AS reboot_policy,
+  removals, restart_services, keep_services, clean, min_free_mb, check_seconds
   FROM hosts JOIN keys ON keys.id = key_id JOIN policies ON policies.id = coalesce(policy_id, 1)"""
 
 
@@ -72,12 +73,13 @@ class Manager:
             raise UserError("The integration no longer exists.")
         return PROVIDERS[saved["kind"]](json.loads(saved["config"]), self.vault.decrypt(saved["secret"]))
 
-    def _launch(self, rows, build, groups=False):
+    def _launch(self, rows, build, groups=False, own=None):
         if self.closing:
             raise UserError("The application is shutting down.")
         workspace = Workspace(rows, self.vault, groups)
         try:
             limits = {k: v for k, v in self.settings().items() if k != "snapshot_days"}
+            limits.update(own or {})   # those of a schedule
             if any(r["system"] == "windows" for r in rows):   # its updates can take hours
                 limits["step_timeout"] = max(limits["step_timeout"], WINDOWS_TIMEOUT)
             settings = load_settings(data_dir=str(self.data_dir), inventory=str(workspace.inventory), **limits)
@@ -93,7 +95,8 @@ class Manager:
         task.add_done_callback(self.tasks.discard)
         return engine.run.id
 
-    def start(self, kind, ids, user, snapshot=None):
+    def start(self, kind, ids, user, snapshot=None, limits=None, until=None):
+        """`until`: from that moment no more hosts are started."""
         rows = self._rows(ids)
         steps = KINDS[kind]
         if snapshot:
@@ -101,7 +104,10 @@ class Manager:
         elif not any(r["provider"] and r["snapshot"] != "never" or r["snapshot"] == "always" for r in rows):
             steps = tuple(s for s in steps if s != "snapshot")
         run_id = self._launch(rows, lambda settings, workspace: Engine.start(
-            settings, workspace.hosts, steps=steps, run_step=self.run_step))
+            settings, workspace.hosts, steps=steps, run_step=self.run_step), own=limits)
+        if until:
+            timer = asyncio.get_running_loop().call_later(max(0, until - time.time()), self.active[run_id].stop, "window")
+            self.active[run_id].run.listeners.append(lambda event, state: event["type"] == "run_finished" and timer.cancel())
         self.db.insert("runs", id=run_id, kind=kind, user=user, status="running", started=time.time(),
                        hosts=json.dumps({r["name"]: r["id"] for r in rows}), snapshot_id=snapshot and snapshot["id"])
         self.db.audit(user, kind, f"{run_id}: {', '.join(r['name'] for r in rows)}")
@@ -113,7 +119,7 @@ class Manager:
     def needs(self, repository, commit):
         return self.data_dir / "repositories" / f"{repository['folder']}.needs" / commit
 
-    def start_playbook(self, repository, path, ids, check, user, snapshot=False):
+    def start_playbook(self, repository, path, ids, check, user, snapshot=False, limits=None):
         """Only the approved version, even if there is a newer one."""
         if not repository["approved"] or path not in json.loads(repository["playbooks"]):
             raise UserError("The playbook is not in the approved version.")
@@ -133,7 +139,7 @@ class Manager:
                                snapshot and not check, self.needs(repository, repository["approved"]), vault_file,
                                {password} if len(password) >= 4 else (),
                                **({"launch": self.launch} if self.launch else {}))
-        run_id = self._launch(rows, build, groups=True)
+        run_id = self._launch(rows, build, groups=True, own=limits)
         self.db.insert("runs", id=run_id, kind="playbook", user=user, status="running", started=time.time(),
                        hosts=json.dumps({r["name"]: r["id"] for r in rows}),
                        playbook=json.dumps({"repository": repository["id"], "name": repository["name"], "path": path,
@@ -289,7 +295,9 @@ class Manager:
         if not saved or host.status in ("skipped", "not_started") or "search" not in host.steps:
             return
         values = {"status": "failed" if host.status in ("failed", "reverted") else "ok", "message": host.message}
-        search = host.steps["search"]
+        search, before = host.steps["search"], host.steps.get("check_before")
+        if before and before.data.get("system"):
+            values["os"] = json.dumps(before.data["system"])
         if search.status == "ok":
             values.update(checked=search.started, packages=json.dumps(search.data.get("packages", [])),
                           left_out=json.dumps(search.data.get("left_out", [])))

@@ -1,5 +1,24 @@
 # Changes
 
+## 0.7.2
+
+- Starting a run shows what is happening in general, beside the hosts. One is only opened when you
+  choose it, and Esc goes back.
+- **Notifications rewritten**: a title that says it all, one line, and short lists with only what
+  matters. Each service gets its own format: Telegram, email, ntfy, Slack and Discord. With a domain
+  in Settings, they link to the run. Telegram only makes a sound when there is a problem.
+  Other webhooks get the same fields as before and some more, but `message` is written differently.
+- **Report**: a schedule can send how all the hosts are and what has changed.
+- Policies: reboot always, stop if the update would remove packages, services that are never
+  restarted, cleaning afterwards, free space required, and how long the checks may take.
+- Schedules: weeks of the month, a time after which no more hosts start, hosts left out by tag, their
+  own limits, and **Run now**.
+- Tags for several hosts at once.
+- The system of each host, with its icon. Distributions, Windows Server and Proxmox
+  products are recognised after searching or testing the connection; for the rest (ESXi, TrueNAS...) it
+  can be chosen by hand. The icon does not make a system supported.
+- The version and the licence, below signing out. Larger icon and name.
+
 ## 0.7.1
 
 - Fixes updates of Linux hosts, which in some installations of 0.7.0 failed in the first check with

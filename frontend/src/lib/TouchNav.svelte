@@ -14,7 +14,7 @@
 </script>
 
 <nav class="touchnav" aria-label={t('menu')}>
-  {#if !app.phone}<span class="brand"><Logo size={44} busy={running > 0} /></span>{/if}
+  {#if !app.phone}<span class="brand"><Logo size={58} busy={running > 0} /></span>{/if}
   {#each items as [name, shape, count]}
     <a href="#/{name}" aria-current={at === name ? 'page' : undefined}>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 2.6 : 1.7} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={shape} /></svg>

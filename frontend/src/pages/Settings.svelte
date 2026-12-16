@@ -59,7 +59,6 @@
       <h2>{t('activity')}</h2>
       <div>{#each audit as entry (entry.id)}<p class="entry"><span class="low">{when(entry.time)}</span><span>{texts['a_' + entry.action] ? t('a_' + entry.action) : entry.action}</span><span class="mid">{who(entry.user)}{entry.target && ', ' + entry.target}</span></p>{/each}</div>
     </section>
-    <p class="low">{app.project} {app.version}</p>
   </div>
 </div>
 

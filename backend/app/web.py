@@ -26,7 +26,7 @@ from . import auth, fleet, notify, passkeys, repositories, vault
 from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
-from .integrations import PROVIDERS
+from .integrations import PLATFORMS, PROVIDERS
 from .manager import LIMITS, ROWS, InUse, Manager, output
 from .messages import LANGUAGES, PHRASES
 from .releases import Releases
@@ -142,19 +142,28 @@ class Scan(Body):
     port: Port = 22
 
 
+Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32, pattern=r"^[^,]*$")]
+
+
+class Tags(Body):
+    hosts: list[int] = Field(min_length=1, max_length=1000)
+    add: list[Tag] = Field([], max_length=20)
+    remove: list[Tag] = Field([], max_length=20)
+
+
 class HostBody(Body):
     name: Annotated[str, StringConstraints(strip_whitespace=True), must(fleet.valid_name)]
     address: Address
     port: Port = 22
     system: Literal["linux", "windows"] = "linux"
+    icon: Annotated[str, Field(max_length=32, pattern=r"^[a-z0-9 -]*$")] = ""    # empty: the one of its system
     user: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
     key_id: int
     sudo_password: str | None = Field(None, max_length=256)   # None: leave as it is
     host_key: Annotated[str, Field(max_length=2000), must(fleet.HOST_KEY.match)]
     critical: bool = False
     is_self: bool = False
-    tags: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]] = \
-        Field([], max_length=20)
+    tags: list[Tag] = Field([], max_length=20)
     checks: list[Annotated[dict, must(fleet.valid_check)]] = Field([], max_length=20)
     policy_id: int | None = None                              # None: the default one
     integration_id: int | None = None
@@ -169,7 +178,14 @@ class PolicyBody(Body):
         Field([], max_length=100)
     snapshot: Literal["available", "always", "never"] = "available"
     auto_rollback: bool = False
-    reboot: Literal["never", "needed"] = "never"
+    reboot: Literal["never", "needed", "always"] = "never"
+    removals: Literal["allow", "stop"] = "allow"
+    restart_services: bool = True
+    keep_services: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9*?][A-Za-z0-9_.@:+*?-]*$", max_length=100)]] = \
+        Field([], max_length=100)
+    clean: bool = False
+    min_free_mb: int = Field(500, ge=50, le=100_000)
+    check_seconds: int = Field(25, ge=0, le=1800)
 
 
 class Connection(Body):
@@ -198,11 +214,16 @@ class Retry(Body):
 class ScheduleBody(Body):
     name: Text
     enabled: bool = True
-    kind: Literal["search", "update", "playbook"]
+    kind: Literal["search", "update", "playbook", "report"]
     repository_id: int | None = None
     playbook: str = Field("", max_length=500)
     snapshot: bool = False
     days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)   # 0 is Monday
+    weeks: list[Annotated[int, Field(ge=1, le=5)]] = Field([], max_length=5)   # of the month; 5 is the last. Empty: all
+    until: str = Field("", pattern=r"^(([01][0-9]|2[0-3]):[0-5][0-9])?$")      # no more hosts are started after it
+    without: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)] = ""
+    parallel: Annotated[int, Field(ge=1, le=50)] | None = None                 # None: what Settings says
+    max_failures: Annotated[int, Field(ge=0, le=1000)] | None = None
     time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
     timezone: Annotated[str, must(lambda name: name in available_timezones())]
     target: Literal["all", "tag", "hosts"] = "all"
@@ -325,7 +346,9 @@ async def session_info(request: Request, session: Annotated[str | None, Cookie()
             "passkeys": bool(app.db.one("SELECT 1 FROM passkeys"))}
     if user:
         info.update(user=user["name"], language=user["language"], version=version(PROJECT),
-                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer())
+                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer(),
+                    license="MIT", url=app.releases.url,
+                    platforms=[{k: p[k] for k in ("id", "name", "icon")} for p in PLATFORMS])
     return info
 
 
@@ -591,6 +614,7 @@ def public_host(row, busy):
         "busy": row["name"] in busy}
     for name in ("tags", "checks", "packages", "left_out"):
         row[name] = json.loads(row[name]) if row[name] else ([] if name != "packages" else None)
+    row["os"] = json.loads(row["os"])
     for name in ("critical", "is_self", "reboot"):
         row[name] = bool(row[name])
     return row
@@ -647,6 +671,23 @@ async def add_host(body: HostBody, user: User, request: Request):
     return {"id": host_id}
 
 
+@private.post("/hosts/tags")
+async def tag_hosts(body: Tags, user: User, request: Request):
+    """All or none: nothing is changed if one of them cannot be."""
+    db, changes = request.app.state.db, {}
+    for host_id in dict.fromkeys(body.hosts):
+        row = db.one("SELECT tags FROM hosts WHERE id = ?", host_id)
+        if not row:
+            raise Problem(404, "not_found")
+        kept = [tag for tag in json.loads(row["tags"]) if tag not in body.remove]
+        changes[host_id] = kept + [tag for tag in dict.fromkeys(body.add) if tag not in kept]
+        if len(changes[host_id]) > 20:
+            raise Problem(422, "invalid", field="tags")
+    for host_id, tags in changes.items():
+        db.update("hosts", host_id, tags=json.dumps(tags))
+    db.audit(user["name"], "hosts_tagged", ", ".join([*("+" + t for t in body.add), *("-" + t for t in body.remove)]) + f" ({len(changes)})")
+
+
 def idle_host(app, host_id):
     row = app.db.one("SELECT * FROM hosts WHERE id = ?", host_id)
     if not row:
@@ -664,7 +705,8 @@ async def edit_host(host_id: int, body: HostBody, user: User, request: Request):
     moved = (row["address"], row["port"], row["host_key"]) != (body.address, body.port, body.host_key)
     if moved and row["sudo_password"] and body.sudo_password is None:
         raise Problem(400, "sudo_password_again")
-    app.db.update("hosts", host_id, **host_values(body, app))
+    again = {"os": "{}"} if body.system != row["system"] else {}
+    app.db.update("hosts", host_id, **host_values(body, app), **again)
     app.db.audit(user["name"], "host_edited", body.name)
 
 
@@ -683,7 +725,8 @@ async def test_host(host_id: int, request: Request):
     row = app.db.one(f"{ROWS} WHERE hosts.id = ?", host_id)
     result = await app.manager.test(row)
     failed = result.status == "failed"
-    app.db.update("hosts", host_id, status="failed" if failed else "ok", message=result.message)
+    seen = {"os": json.dumps(result.data["system"])} if result.data.get("system") else {}
+    app.db.update("hosts", host_id, status="failed" if failed else "ok", message=result.message, **seen)
     return {"ok": not failed, "message": result.message}
 
 
@@ -694,14 +737,18 @@ async def list_policies(request: Request):
     rows = request.app.state.db.all(
         "SELECT *, (SELECT count(*) FROM hosts WHERE coalesce(policy_id, 1) = policies.id) AS hosts"
         " FROM policies ORDER BY id != 1, name")
-    return [{**r, "exclude": json.loads(r["exclude"]), "security_only": bool(r["security_only"]),
-             "auto_rollback": bool(r["auto_rollback"])} for r in rows]
+    return [{**r, **{name: json.loads(r[name]) for name in ("exclude", "keep_services")},
+             **{name: bool(r[name]) for name in ("security_only", "auto_rollback", "restart_services", "clean")}} for r in rows]
+
+
+def policy_values(body):
+    return {**body.model_dump(), "exclude": json.dumps(body.exclude), "keep_services": json.dumps(body.keep_services)}
 
 
 @private.post("/policies", status_code=201)
 async def add_policy(body: PolicyBody, user: User, request: Request):
     db = request.app.state.db
-    policy_id = db.insert("policies", **{**body.model_dump(), "exclude": json.dumps(body.exclude)})
+    policy_id = db.insert("policies", **policy_values(body))
     db.audit(user["name"], "policy_saved", body.name)
     return {"id": policy_id}
 
@@ -709,7 +756,7 @@ async def add_policy(body: PolicyBody, user: User, request: Request):
 @private.put("/policies/{policy_id}")
 async def edit_policy(policy_id: int, body: PolicyBody, user: User, request: Request):
     db = request.app.state.db
-    if not db.update("policies", policy_id, **{**body.model_dump(), "exclude": json.dumps(body.exclude)}):
+    if not db.update("policies", policy_id, **policy_values(body)):
         raise Problem(404, "not_found")
     db.audit(user["name"], "policy_saved", body.name)
 
@@ -1059,15 +1106,19 @@ def schedule_values(body, db):
         body.repository_id, body.playbook, body.snapshot = None, "", False
     if body.target == "tag" and not body.tag or body.target == "hosts" and not body.hosts:
         raise Problem(422, "no_target")
-    days = sorted(set(body.days))
-    return {**body.model_dump(), "days": json.dumps(days), "hosts": json.dumps(body.hosts),
-            "next": next_time(days, body.time, body.timezone, time.time())}
+    if body.kind != "update" or body.until == body.time:
+        body.until = ""      # a playbook cut halfway is worse than one that ends late
+    if body.kind == "report":
+        body.parallel = body.max_failures = None
+    days, weeks = sorted(set(body.days)), sorted(set(body.weeks))
+    return {**body.model_dump(), "days": json.dumps(days), "weeks": json.dumps(weeks), "hosts": json.dumps(body.hosts),
+            "next": next_time(days, body.time, body.timezone, time.time(), weeks)}
 
 
 @private.get("/schedules")
 async def list_schedules(request: Request):
     app = request.app.state
-    return [{**r, "enabled": bool(r["enabled"]), "snapshot": bool(r["snapshot"]), "days": json.loads(r["days"]), "hosts": json.loads(r["hosts"]),
+    return [{**r, "enabled": bool(r["enabled"]), "snapshot": bool(r["snapshot"]), "days": json.loads(r["days"]), "weeks": json.loads(r["weeks"]), "hosts": json.loads(r["hosts"]),
              "count": len(app.scheduler.targets(r))} for r in app.db.all("SELECT * FROM schedules ORDER BY name")]
 
 
@@ -1085,6 +1136,21 @@ async def edit_schedule(schedule_id: int, body: ScheduleBody, user: User, reques
     if not db.update("schedules", schedule_id, **schedule_values(body, db)):
         raise Problem(404, "not_found")
     db.audit(user["name"], "schedule_saved", body.name)
+
+
+@private.post("/schedules/{schedule_id}/run")
+async def run_schedule(schedule_id: int, user: User, request: Request):
+    """Now, besides its own times, which do not change."""
+    app = request.app.state
+    saved = app.db.one("SELECT * FROM schedules WHERE id = ?", schedule_id)
+    if not saved:
+        raise Problem(404, "not_found")
+    run_id, result = app.scheduler.start(saved, user["name"])
+    if not run_id and saved["kind"] != "report":
+        raise Problem(409, "in_use" if result == "busy" else "no_hosts")
+    app.db.update("schedules", schedule_id, last=time.time(), run_id=run_id, result=result)
+    app.db.audit(user["name"], "schedule_run", saved["name"])
+    return {"run": run_id, "result": result}
 
 
 @private.delete("/schedules/{schedule_id}")

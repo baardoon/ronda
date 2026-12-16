@@ -18,9 +18,9 @@ h1{font-size:20px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
 h2{font-size:15px;font-weight:600}
 [hidden]{display:none!important}
 
-.shell{height:100%;display:grid;grid-template-columns:216px minmax(0,1fr)}
+.shell{height:100%;display:grid;grid-template-columns:228px minmax(0,1fr)}
 .nav{padding:14px 10px;display:flex;flex-direction:column;gap:1px;overflow:auto}
-.nav b{display:flex;align-items:center;gap:11px;font-size:20px;font-weight:600;letter-spacing:-.01em;padding:4px 8px 18px;text-transform:capitalize}
+.nav b{display:flex;align-items:center;gap:13px;font-size:28px;font-weight:600;letter-spacing:-.02em;padding:6px 8px 22px;text-transform:capitalize}
 .nav a,.nav button{padding:5px 8px;border-radius:5px;color:var(--mid);display:flex;justify-content:space-between;gap:8px}
 .nav a:hover,.nav button:hover{background:var(--hover)}
 .nav a[aria-current]{background:var(--sel);color:var(--ink)}
@@ -28,6 +28,9 @@ h2{font-size:15px;font-weight:600}
 .nav i{font-style:normal;color:var(--low);white-space:nowrap}
 .nav .past span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nav .end{margin-top:auto}
+.nav .about{display:flex;justify-content:space-between;padding:6px 8px 2px;color:var(--low);font-weight:400}
+.nav .about a{padding:0;color:inherit}.nav .about a:hover{background:none;text-decoration:underline}
+details summary{cursor:pointer;color:var(--mid);padding:4px 0}details[open] summary{margin-bottom:12px}details>div{display:grid;gap:16px}
 main{background:var(--bg);margin:8px 8px 8px 0;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
 .bar{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 10px 0 18px;border-bottom:1px solid var(--line)}
 .bar p{color:var(--mid);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
@@ -97,7 +100,7 @@ code,.code{font:13px/1.6 var(--mono)}
 
 .gate{min-height:100%;display:grid;place-items:center;padding:20px}
 .gate form{width:min(340px,100%);display:grid;gap:14px}
-.gate h1{text-transform:capitalize;font-size:28px}
+.gate h1{text-transform:capitalize;font-size:36px;letter-spacing:-.02em}
 .nav .alert{color:var(--bad);font-weight:600}
 
 dialog{border:1px solid var(--line);border-radius:10px;background:var(--pop);color:var(--ink);padding:0;width:min(540px,calc(100vw - 32px));margin:14vh auto auto;box-shadow:0 16px 50px rgb(0 0 0/.35)}

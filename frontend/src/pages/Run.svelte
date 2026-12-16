@@ -3,6 +3,7 @@
   import { api, app, duration, go, refresh, t, when, who, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
+  import Overview from '../lib/Overview.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
   let { id, onfind } = $props();
@@ -33,9 +34,9 @@
     source.onmessage = (e) => {
       const m = JSON.parse(e.data);
       lost = false;
-      if (m.full) { ({ hosts, ...meta } = m.full); run = m.full; first(); }
+      if (m.full) { ({ hosts, ...meta } = m.full); run = m.full; }
       if (m.run) run = m.run;
-      if (m.hosts) { hosts = m.hosts; first(); }
+      if (m.hosts) { hosts = m.hosts; }
       if (m.host) { const i = hosts.findIndex((h) => h.name === m.host.name); if (i >= 0) hosts[i] = m.host; follow(m.host); }
       if (m.output && sel?.host === m.output[0] && sel.step === m.output[1]) fetchOutput();
       if (m.end) { source.close(); fetchOutput(); refresh().catch(() => {}); }
@@ -52,14 +53,9 @@
   const clock = setInterval(() => (now = Date.now() / 1000), 1000);
   $effect(() => () => { source.close(); clearInterval(clock); });
 
-  // Show something useful without a click: the failure, or what is in progress.
-  function first() {
-    if (sel || !hosts.length || !run.steps.length || app.narrow) return;
-    const h = hosts.find((x) => x.status === 'failed') ?? hosts.find((x) => x.status === 'running') ?? hosts[0];
-    pick(h.name, stepOf(h));
-  }
+  const open = (h) => { chosen = false; pick(h.name, stepOf(h)); };
   const stepOf = (h) => run.steps.find((s) => ['failed', 'running', 'interrupted'].includes(h.steps[s].status)) ?? run.steps.findLast((s) => h.steps[s].status !== 'waiting') ?? run.steps[0];
-  let chosen = false;
+  let chosen = false;    // a step, and not only a host: then it stays there
   function follow(h) {
     if (!chosen && sel?.host === h.name && h.status === 'running') { const s = stepOf(h); if (s !== sel.step) pick(h.name, s); }
     else if (sel?.host === h.name) fetchOutput();
@@ -105,7 +101,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keys} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && sel && !document.querySelector('dialog')) shut(); else keys(e); }} />
 
 <div class="bar">
   <p><a href="#/runs">{t('runs')}</a> / <span>{id}</span></p>
@@ -117,11 +113,14 @@
   <div class="head">
     <h1>{meta.playbook?.path ?? t('kind_' + meta.kind)}</h1>
     <div class="facts">
-      <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : meta.playbook ? 'stopping_task' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
+      <strong role="status">{live ? (run.reason ? t(run.reason === 'failures' ? 'stopping_failures' : run.reason === 'window' ? 'stopping_window' : meta.playbook ? 'stopping_task' : 'stopping') : t('in_progress', touched, hosts.length)) : t('run_' + run.status)}</strong>
       <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {who(meta.user)}</span>
       {#if meta.playbook}<span>{meta.playbook.name}, {meta.playbook.commit.slice(0, 7)}</span>{#if meta.playbook.check}<span>{t('simulation')}</span>{/if}{/if}
       {#if lost}<span class="error">{t('offline')}</span>{/if}
       {#if error}<span class="error" role="alert">{error}</span>{/if}
+    </div>
+    <div class="progress" role="progressbar" aria-label={t('overview')} aria-valuemin="0" aria-valuemax={hosts.length} aria-valuenow={touched}>
+      <span class="p-ok" style:flex-grow={touched - failed.length}></span><span class="p-bad" style:flex-grow={failed.length}></span><span class="p-run" style:flex-grow={hosts.filter((h) => h.status === 'running').length}></span><span style:flex-grow={hosts.filter((h) => h.status === 'waiting').length}></span>
     </div>
     <div class="tabs">
       {#each Object.keys(filters) as key}
@@ -129,7 +128,7 @@
       {/each}
     </div>
   </div>
-  <div class="work" class:wide={!host}>
+  <div class="work" class:wide={!host && app.narrow}>
     <div class="grid">
       <div class="row cols matrix" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}><span>{t('hosts')}</span>{#each run.steps as s}<span title={title(s)}>{title(s, 'step_')}</span>{/each}</div>
       {#each [false, true] as critical}
@@ -137,8 +136,8 @@
         {#if group.length && critical}<div class="group">{t('critical')}<span>{t('critical_hint')}</span></div>{/if}
         {#each group as h (h.name)}
           <div class="row matrix host" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}>
-            {#if app.phone}<button class="who" onclick={() => { chosen = true; pick(h.name, stepOf(h)); }}><b>{h.name}</b><span class="mid">{['failed', 'running', 'interrupted'].includes(h.status) ? title(stepOf(h)) + ', ' : ''}{t('s_' + h.status)}</span></button>
-            {:else}<span>{h.name}</span>{/if}
+            {#if app.phone}<button class="who" onclick={() => open(h)}><b>{h.name}</b><span class="mid">{['failed', 'running', 'interrupted'].includes(h.status) ? title(stepOf(h)) + ', ' : ''}{t('s_' + h.status)}</span></button>
+            {:else}<button class="called" onclick={() => open(h)}>{h.name}</button>{/if}
             {#each run.steps as s}
               {@const c = h.steps[s]}
               <button class="cell {c.status}" aria-pressed={sel?.host === h.name && sel.step === s} aria-label="{h.name}, {title(s)}: {t('s_' + c.status)}"
@@ -152,7 +151,7 @@
     {#if host && step}
       <section class="det" aria-label={title(sel.step)}>
         <div class="dh">
-          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={shut}>{t('close')}</button></h2>
+          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={shut}>{t(app.narrow ? 'close' : 'overview')}</button></h2>
           {#if app.phone}<div class="strip">{#each run.steps as s}<button {@attach (node) => { if (sel?.step === s) node.scrollIntoView({ block: 'nearest', inline: 'center' }); }} class="state {host.steps[s].status}" aria-pressed={sel.step === s} onclick={() => { chosen = true; pick(host.name, s); }}><Icon status={host.steps[s].status} />{title(s, 'step_')}</button>{/each}</div>{/if}
           <p>{host.name}. {t('s_' + step.status)}{time(step) && ', ' + time(step)}</p>
           {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{tr(step.message)}</p>
@@ -177,7 +176,7 @@
           {:else if step.status === 'skipped'}<p class="sub">{meta.playbook && sel.step !== 'snapshot' ? t('nothing_here') : sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
         </div>
       </section>
-    {/if}
+    {:else if !app.narrow}<Overview {run} {hosts} {now} {title} {stepOf} onopen={open} />{/if}
   </div>
 {/if}
 {#if returning && snapshot}<Rollback host={saved} {snapshot} onclose={() => (returning = false)} />{/if}
@@ -188,6 +187,8 @@
   .matrix{min-width:100%;width:max-content}
   .matrix>span{align-self:center}
   .cols>span:not(:first-child){padding-inline-start:8px}
+  .det .close{display:block}.called:hover{text-decoration:underline}
+  .progress{display:flex;height:4px;margin:0 0 14px;border-radius:2px;overflow:hidden;background:var(--sel)}.progress span{flex-basis:0;transition:flex-grow .4s}.p-ok{background:var(--ok)}.p-bad{background:var(--bad)}.p-run{background:var(--run)}
   .cell{display:flex;align-items:center;gap:7px;padding:0 8px;color:var(--mid);border-radius:5px;margin:2px 0}
   .cell:hover{background:var(--sel)}
   .cell[aria-pressed=true]{background:var(--sel);box-shadow:inset 0 0 0 1px var(--low)}

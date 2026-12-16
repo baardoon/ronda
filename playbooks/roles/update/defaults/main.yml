@@ -11,6 +11,10 @@ update_check_retries: 5
 update_check_delay: 5
 update_check_timeout: 10
 
+# Products installed on top of the distribution that are told apart by a package of theirs:
+#   - {id: some-product, name: Some product, package: some-package}     Debian and derivatives
+update_platforms: []
+
 # Free space required before touching anything, in MB.
 update_min_free_mb: {/: 500, /boot: 100}
 
@@ -27,9 +31,18 @@ update_security_only: false
 # Packages left as they are. Accepts wildcards: linux-image-*
 update_exclude: []
 
-# Reboot the host when the update needs it: never | needed
+# What to do if an update would remove packages: allow | stop
+update_removals: allow
+
+# After upgrading, remove the packages nobody needs any more and the downloaded files.
+update_clean: false
+
+# Reboot the host: never | needed (when the update needs it) | always (after each update)
 update_reboot: never
 update_reboot_timeout: 600
+
+# Restart the services that still run old code. If not, they are only reported.
+update_restart: true
 
 # Services always restarted after an update, for software whose need to restart
 # cannot be detected (interpreted code, mostly).
@@ -50,6 +63,9 @@ update_restart_exclude:
   - gdm*
   - lightdm
   - sddm
+
+# Added to the list above, without having to repeat it.
+update_restart_exclude_more: []
 
 # Windows: what is installed. Optional updates and new versions of Windows, never.
 update_windows_categories: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates, DefinitionUpdates, ServicePacks]

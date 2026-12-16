@@ -1,14 +1,19 @@
 - name: Find services still running old code
   stale_services:
-    exclude: "{{ update_restart_exclude }}"
+    exclude: "{{ update_restart_exclude + update_restart_exclude_more }}"
   register: update_stale
+
+- name: Choose what to restart
+  ansible.builtin.set_fact:
+    update_restarting: "{{ (update_stale.services + update_restart_services) | unique if update_restart else [] }}"
+    update_restart_pending: "{{ update_stale.excluded + ([] if update_restart else update_stale.services) }}"
 
 - name: Reboot the host
   ansible.builtin.reboot:
     reboot_timeout: "{{ update_reboot_timeout }}"
     # A container keeps the boot_id of its host, so its first process is compared too.
     boot_time_command: sh -c "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f22 /proc/1/stat"
-  when: update_reboot == 'needed' and update_stale.reboot_required
+  when: update_reboot == 'always' or (update_reboot == 'needed' and update_stale.reboot_required)
   register: update_rebooted
 
 - name: Restart services
@@ -16,19 +21,19 @@
     name: "{{ item }}"
     state: restarted
     daemon_reload: true
-  loop: "{{ (update_stale.services + update_restart_services) | unique }}"
+  loop: "{{ update_restarting }}"
   when: update_rebooted is skipped and update_stale.manager == 'systemd'
 
 - name: Restart services with OpenRC
   ansible.builtin.command:
     argv: [rc-service, "{{ item }}", restart]
-  loop: "{{ (update_stale.services + update_restart_services) | unique }}"
+  loop: "{{ update_restarting }}"
   when: update_rebooted is skipped and update_stale.manager == 'openrc'
 
 - name: Report the restarts
   ansible.builtin.set_stats:
     data:
       rebooted: "{{ update_rebooted is not skipped }}"
-      restarted: "{{ [] if update_rebooted is not skipped else (update_stale.services + update_restart_services) | unique }}"
-      not_restarted: "{{ [] if update_rebooted is not skipped else update_stale.excluded }}"
+      restarted: "{{ [] if update_rebooted is not skipped else update_restarting }}"
+      not_restarted: "{{ [] if update_rebooted is not skipped else update_restart_pending }}"
       reboot_required: "{{ update_stale.reboot_required and update_rebooted is skipped }}"

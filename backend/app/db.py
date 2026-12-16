@@ -100,6 +100,21 @@ MIGRATIONS = [
       name TEXT NOT NULL, credential TEXT NOT NULL UNIQUE, public BLOB NOT NULL, origin TEXT NOT NULL,
       counter INTEGER NOT NULL, created REAL NOT NULL, used REAL);
     """,
+    """
+    ALTER TABLE hosts ADD COLUMN os TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE hosts ADD COLUMN icon TEXT NOT NULL DEFAULT '';
+    ALTER TABLE policies ADD COLUMN removals TEXT NOT NULL DEFAULT 'allow';
+    ALTER TABLE policies ADD COLUMN restart_services INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE policies ADD COLUMN keep_services TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE policies ADD COLUMN clean INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE policies ADD COLUMN min_free_mb INTEGER NOT NULL DEFAULT 500;
+    ALTER TABLE policies ADD COLUMN check_seconds INTEGER NOT NULL DEFAULT 25;
+    ALTER TABLE schedules ADD COLUMN weeks TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE schedules ADD COLUMN until TEXT NOT NULL DEFAULT '';
+    ALTER TABLE schedules ADD COLUMN without TEXT NOT NULL DEFAULT '';
+    ALTER TABLE schedules ADD COLUMN parallel INTEGER;
+    ALTER TABLE schedules ADD COLUMN max_failures INTEGER;
+    """,
 ]
 
 

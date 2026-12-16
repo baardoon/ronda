@@ -8,20 +8,20 @@
     reboot_timeout: "{{ [update_reboot_timeout, update_windows_reboot_timeout] | max }}"
     post_reboot_delay: 30
     msg: Reboot to finish installing updates
-  when: update_reboot == 'needed' and update_windows.reboot_required
+  when: update_reboot == 'always' or (update_reboot == 'needed' and update_windows.reboot_required)
   register: update_rebooted
 
 - name: Restart services
   ansible.windows.win_service:
     name: "{{ item }}"
     state: restarted
-  loop: "{{ update_restart_services }}"
+  loop: "{{ update_restart_services if update_restart else [] }}"
   when: update_rebooted is skipped
 
 - name: Report the restarts
   ansible.builtin.set_stats:
     data:
       rebooted: "{{ update_rebooted is not skipped }}"
-      restarted: "{{ [] if update_rebooted is not skipped else update_restart_services }}"
+      restarted: "{{ [] if update_rebooted is not skipped else (update_restart_services if update_restart else []) }}"
       not_restarted: []
       reboot_required: "{{ update_windows.reboot_required and update_rebooted is skipped }}"

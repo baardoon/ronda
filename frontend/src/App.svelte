@@ -51,7 +51,7 @@
 {:else}
   <div class="shell">
     {#if app.touch}<TouchNav page={parts[0]} {pending} {running} />{:else}<nav class="nav">
-      <b><Logo size={34} busy={running > 0} />{app.project}</b>
+      <b><Logo size={48} busy={running > 0} />{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
@@ -67,6 +67,7 @@
         {/each}
       {/if}
       <button class="end" onclick={logout}>{t('logout')}<i>{app.user}</i></button>
+      <p class="about">V: {app.version}<a href="{app.url}/blob/main/LICENSE" target="_blank" rel="noreferrer">{t('license', app.license)}</a></p>
     </nav>{/if}
     <main>
       {#if parts[0] === 'runs' && parts[1]}

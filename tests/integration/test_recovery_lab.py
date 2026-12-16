@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 from conftest import docker
 from fake_pve import TOKEN, Backend, FakePVE
-from test_lab import GOOD, INVENTORY, RPM, changed_inventory, cli, installed, served, steps  # noqa: F401
+from test_lab import APK, GOOD, INVENTORY, RPM, changed_inventory, cli, events, installed, served, steps  # noqa: F401
 
+PLATFORMS = [{"id": "absent", "name": "Absent", "package": "not-there"}, {"id": "lab", "name": "Lab product", "package": "lab-app"}]
 GUESTS = {101: "debian-root", 102: "ubuntu-broken"}
 
 
@@ -109,3 +110,19 @@ def test_backup_command(cli, fresh, tmp_path):  # noqa: F811
     assert "no space" in out and installed(GOOD[1]) == "1.0 1.0"
     cli("run", "-l", GOOD[1], *changed_inventory(tmp_path, update_backup="dpkg-query -W lab-app | tee /root/copy"))
     assert "1.0" in docker(GOOD[1], "cat /root/copy") and installed(GOOD[1]) == "2.0 2.0"
+
+
+@pytest.mark.parametrize("host", [GOOD[1], *RPM, APK])
+def test_services_left_alone_and_cleaning(cli, fresh, tmp_path, host):  # noqa: F811
+    fresh(host)
+    out = cli("run", "-l", host, *changed_inventory(tmp_path, update_restart=False, update_clean=True, update_removals="stop",
+                                                         update_platforms=PLATFORMS))
+    assert installed(host) == "2.0 2.0" and served(host) != ("2.0", "2.0"), "it was restarted"
+    system = next(e["data"]["system"] for e in events(cli.data) if e["type"] == "step_finished" and e["step"] == "check_before" and e["data"])
+    assert host not in GOOD or system == {"id": "lab", "name": "Lab product 1.0"}, system
+    assert "lab-app" in out and ("restart", "ok") in steps(cli.data, host)
+    output = "".join(p.read_text() for p in cli.data.rglob("*upgrade*") if p.is_file())
+    assert "Remove what nobody needs" in output and "...ignoring" not in output
+    fresh(host)
+    cli("run", "-l", host, *changed_inventory(tmp_path, update_restart_exclude_more=["lab-*"]))
+    assert installed(host) == "2.0 2.0" and served(host) != ("2.0", "2.0")

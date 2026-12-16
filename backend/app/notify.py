@@ -4,68 +4,112 @@ import json
 import logging
 import time
 
-from .channels import CHANNELS
+from .channels import CHANNELS, plain
 from .errors import UserError
 from .messages import translate
 
 log = logging.getLogger("uvicorn.error")
 WHEN = ("problems", "changes", "always")
-LISTED = 20
+TONES = {"problems": "bad", "changes": "news", "always": "good"}
+LISTED, DETAIL = 8, 180      # hosts of each kind, and letters about each one
 TEXTS = {
     "en": {
         "search": "Search for updates", "update": "Update", "rollback": "Go back to snapshot",
         "problems": "{0} of {1} hosts with problems", "pending": "{0} packages pending on {1} hosts",
-        "changed": "{0} of {1} hosts updated", "altered": "changes on {0} of {1} hosts", "ok": "finished, {0} hosts", "more": "and {0} more",
-        "unfinished": "it did not finish", "by": "Started by: {0}", "test": "Test message: it works.", "not_started": "{0} did not start",
+        "changed": "{0} of {1} hosts updated", "altered": "changes on {0} of {1} hosts", "ok": "all well on {0} hosts", "more": "and {0} more",
+        "unfinished": "a run did not finish", "window": "the time was over, {0} hosts left for the next one", "left": "Not started", "done": "Updated", "open": "Open", "test": "It works: this is how messages will arrive", "not_started": "{0} did not start",
         "missed": "The application was off at that time.", "busy": "All its hosts were in another run.",
         "no_hosts": "It has no hosts.", "error": "Internal error: see the log of the application.",
         "new_version": "version {0} is available", "updated": "updated to version {0}", "update_failed": "could not be updated to version {0}",
+        "report": "Report", "healthy": "{0} of {1} hosts up to date", "r_failed": "With problems", "r_pending": "Pending updates", "r_security": "{0}, {1} of security", "r_updated": "Updated since the last report",
+        "r_reboot": "Need a reboot", "r_unseen": "Not checked for a week", "r_runs": "{0} runs since the last one",
     },
     "es": {
         "search": "Buscar actualizaciones", "update": "Actualizar", "rollback": "Volver al snapshot",
         "problems": "{0} de {1} equipos con problemas", "pending": "{0} paquetes pendientes en {1} equipos",
-        "changed": "{0} de {1} equipos actualizados", "altered": "cambios en {0} de {1} equipos", "ok": "terminado, {0} equipos", "more": "y {0} más",
-        "unfinished": "no ha terminado", "by": "Iniciado por: {0}", "test": "Mensaje de prueba: funciona.", "not_started": "{0} no se ha iniciado",
+        "changed": "{0} de {1} equipos actualizados", "altered": "cambios en {0} de {1} equipos", "ok": "todo bien en {0} equipos", "more": "y {0} más",
+        "unfinished": "una ejecución no ha terminado", "window": "se acabó el horario, quedan {0} equipos para la próxima", "left": "Sin empezar", "done": "Actualizados", "open": "Abrir", "test": "Funciona: así llegarán los avisos", "not_started": "{0} no se ha iniciado",
         "missed": "La aplicación estaba apagada a esa hora.", "busy": "Todos sus equipos estaban en otra ejecución.",
         "no_hosts": "No tiene equipos.", "error": "Error interno: mira el registro de la aplicación.",
         "new_version": "está disponible la versión {0}", "updated": "actualizada a la versión {0}", "update_failed": "no se ha podido actualizar a la versión {0}",
+        "report": "Informe", "healthy": "{0} de {1} equipos al día", "r_failed": "Con problemas", "r_pending": "Actualizaciones pendientes", "r_security": "{0}, {1} de seguridad", "r_updated": "Actualizados desde el último informe",
+        "r_reboot": "Necesitan reiniciarse", "r_unseen": "Sin comprobar desde hace una semana", "r_runs": "{0} ejecuciones desde el anterior",
     },
     "fr": {
         "search": "Rechercher des mises à jour", "update": "Mettre à jour", "rollback": "Revenir au snapshot",
         "problems": "{0} machines sur {1} avec des problèmes", "pending": "{0} paquets en attente sur {1} machines",
-        "changed": "{0} machines sur {1} mises à jour", "altered": "changements sur {0} machines sur {1}", "ok": "terminé, {0} machines", "more": "et {0} de plus",
-        "unfinished": "n'est pas allé au bout", "by": "Lancé par : {0}", "test": "Message de test : cela fonctionne.", "not_started": "{0} n'a pas démarré",
+        "changed": "{0} machines sur {1} mises à jour", "altered": "changements sur {0} machines sur {1}", "ok": "tout va bien sur {0} machines", "more": "et {0} de plus",
+        "unfinished": "une exécution n'est pas allée au bout", "window": "l'horaire est terminé, il reste {0} machines pour la prochaine fois", "left": "Non commencées", "done": "Mises à jour", "open": "Ouvrir", "test": "Cela fonctionne : voici comment arriveront les messages", "not_started": "{0} n'a pas démarré",
         "missed": "L'application était arrêtée à cette heure-là.", "busy": "Toutes ses machines étaient dans une autre exécution.",
         "no_hosts": "Aucune machine.", "error": "Erreur interne : voir le journal de l'application.",
         "new_version": "la version {0} est disponible", "updated": "mise à jour vers la version {0}", "update_failed": "la mise à jour vers la version {0} a échoué",
+        "report": "Rapport", "healthy": "{0} machines sur {1} à jour", "r_failed": "Avec des problèmes", "r_pending": "Mises à jour en attente", "r_security": "{0}, dont {1} de sécurité", "r_updated": "Mises à jour depuis le dernier rapport",
+        "r_reboot": "À redémarrer", "r_unseen": "Non vérifiées depuis une semaine", "r_runs": "{0} exécutions depuis le précédent",
     },
 }
 
 
+def listed(heading, items, language):
+    """A part of a message: (heading, [(name, detail)]). Only the first ones: the rest is a click away."""
+    items = [(name, " ".join(detail.split())[:DETAIL]) for name, detail in items]
+    rest = len(items) - LISTED
+    return heading, items[:LISTED] + ([("", TEXTS[language]["more"].format(rest))] if rest > 0 else [])
+
+
+def counted(packages, language):
+    safe = sum(bool(p["security"]) for p in packages)
+    return TEXTS[language]["r_security"].format(len(packages), safe) if safe else str(len(packages))
+
+
+def lasted(seconds):
+    minutes = round(seconds / 60)
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min" if minutes else f"{round(seconds)} s"
+
+
 def describe(state, kind, user, language):
-    """What happened, as (importance, title, lines)."""
+    """What happened, as (level, title, lead, sections). The title alone must be enough."""
     text, hosts = TEXTS[language], list(state.hosts.values())
     bad = [h for h in hosts if h.status in ("failed", "interrupted", "reverted")]
-    pending = {h.name: len(h.steps["search"].data.get("packages", [])) for h in hosts if "search" in h.steps}
-    pending = {name: count for name, count in pending.items() if count}
+    left = [h for h in hosts if h.status == "not_started"]
     changed = [h for h in hosts if h.status == "changed"]
+    found = {h.name: h.steps["search"].data.get("packages") for h in hosts if "search" in h.steps}
+    pending = {name: packages for name, packages in found.items() if packages} if kind == "search" else {}
+    reboot = [h for h in hosts if "restart" in h.steps and h.steps["restart"].data.get("reboot_required")]
     if bad:
-        level, summary = "problems", text["problems"].format(len(bad), len(hosts))
-        lines = [f"{h.name}: {translate(h.message or h.status, language)}" for h in bad]
+        level, title = "problems", text["problems"].format(len(bad), len(hosts))
+    elif state.reason == "window" and state.status == "stopped":
+        level, title = "problems", text["window"].format(len(left))
     elif state.status != "ok":
-        level, summary, lines = "problems", text["unfinished"], []
-    elif kind == "search" and pending:
-        level, summary = "changes", text["pending"].format(sum(pending.values()), len(pending))
-        lines = [f"{name}: {count}" for name, count in pending.items()]
+        level, title = "problems", text["unfinished"]
+    elif pending:
+        level, title = "changes", text["pending"].format(sum(map(len, pending.values())), len(pending))
     elif changed and kind != "search":
-        level, summary = "changes", text["altered" if kind == "playbook" else "changed"].format(len(changed), len(hosts))
-        lines = [h.name for h in changed]
+        level, title = "changes", text["altered" if kind == "playbook" else "changed"].format(len(changed), len(hosts))
     else:
-        level, summary, lines = "always", text["ok"].format(len(hosts)), []
-    if len(lines) > LISTED:
-        lines = [*lines[:LISTED], text["more"].format(len(lines) - LISTED)]
+        level, title = "always", text["ok"].format(len(hosts))
+    sections = [
+        ("r_failed", [(h.name, translate(h.message or h.status, language)) for h in bad]),
+        ("left", [(h.name, "") for h in left]),
+        ("r_pending", [(name, counted(packages, language)) for name, packages in pending.items()]),
+        ("done", [(h.name, "") for h in changed] if kind != "search" else []),
+        ("r_reboot", [(h.name, "") for h in reboot])]
     what = f"Playbook {state.settings['playbook']}" if kind == "playbook" else text[kind]
-    return level, f"{what}: {summary}", [*lines, text["by"].format(user.removeprefix("schedule:"))]
+    lead = [what, user.removeprefix("schedule:"), lasted(max(0, (state.finished or state.started) - state.started))]
+    return level, title, " · ".join(lead), [listed(text[h], items, language) for h, items in sections if items]
+
+
+def describe_report(facts, language):
+    """The same, about how everything is. Only what there is something to say about."""
+    text = TEXTS[language]
+    behind = {*facts["failed"], *facts["pending"], *facts["unseen"]}
+    sections = [
+        ("r_failed", [(name, translate(why, language)) for name, why in facts["failed"].items()]),
+        ("r_pending", [(name, text["r_security"].format(n, safe) if safe else str(n)) for name, (n, safe) in facts["pending"].items()]),
+        *((heading, [(name, "") for name in facts[key]])
+          for heading, key in (("r_reboot", "reboot"), ("r_unseen", "unseen"), ("r_updated", "updated")))]
+    return (text["healthy"].format(facts["hosts"] - len(behind), facts["hosts"]),
+            f"{text['report']} · {text['r_runs'].format(facts['runs'])}",
+            [listed(text[h], items, language) for h, items in sections if items])
 
 
 class Notifier:
@@ -74,18 +118,23 @@ class Notifier:
     def __init__(self, db, vault, project, tasks):
         self.db, self.vault, self.project, self.tasks = db, vault, project, tasks
 
-    def payload(self, event, title, lines, problem=False, **more):
-        """Chat services read one of these names each and ignore the rest."""
-        title = f"{self.project}: {title}"
-        message = "\n".join(lines)
+    def payload(self, event, title, lead="", sections=(), tone="news", page="", **more):
+        """Everything each channel needs to show it in its own way, and the plain text for the others.
+        `tone`: bad, news or good. Chat services read "text" or "content" and ignore the rest."""
+        title = title[:1].upper() + title[1:]
+        saved = self.db.one("SELECT value FROM settings WHERE name = 'domain'")
+        domain = json.loads(saved["value"])["domain"] if saved else ""
+        message = plain(lead, sections)
         whole = f"{title}\n{message}"[:1900]   # the shortest limit among them is 2000
-        return {"event": event, "title": title, "message": message[:1900], "text": whole, "content": whole,
-                "problem": problem, **more}
+        return {"event": event, "title": title, "message": message[:1900], "text": whole, "content": whole, "problem": tone == "bad",
+                "app": self.project[0].upper() + self.project[1:], "lead": lead, "tone": tone,
+                "sections": [{"title": heading, "items": [{"name": n, "detail": d} for n, d in items]} for heading, items in sections],
+                "link": f"https://{domain}/#{page}" if domain else "", "open": TEXTS[self.language()]["open"], **more}
 
     def finished(self, state, kind, user):
         def build(language):
-            level, title, lines = describe(state, kind, user, language)
-            return level, self.payload("run_finished", title, lines, level == "problems", run={
+            level, title, lead, sections = describe(state, kind, user, language)
+            return level, self.payload("run_finished", title, lead, sections, TONES[level], f"/runs/{state.id}", run={
                 "id": state.id, "kind": kind, "status": state.status, "user": user,
                 "hosts": {h.name: h.status for h in state.hosts.values()}})
         self._queue(build)
@@ -94,15 +143,24 @@ class Notifier:
         def build(language):
             text = TEXTS[language]
             return "problems", self.payload("schedule_not_started", text["not_started"].format(name),
-                                            [text.get(reason) or translate(reason, language)], True, schedule=name)
+                                            text.get(reason) or translate(reason, language), tone="bad", page="/schedules", schedule=name)
         self._queue(build)
+
+    def report(self, facts):
+        """Asked for, so everyone gets it, whatever else they want. Whether there was anyone."""
+        def build(language):
+            title, lead, sections = describe_report(facts, language)
+            tone = "bad" if facts["failed"] else "news" if facts["pending"] or facts["unseen"] else "good"
+            return "problems", self.payload("report", title, lead, sections, tone, "/hosts", report=facts)
+        self._queue(build)
+        return bool(self.db.one("SELECT 1 FROM channels"))
 
     def version(self, what, number, reason=""):
         """About this application itself: there is a new version, or it has changed."""
         def build(language):
-            text = TEXTS[language]
             return "problems" if reason else "changes", self.payload(
-                what, text[what].format(number), [translate(reason, language)] if reason else [], bool(reason), version=number)
+                what, f"{self.project}: {TEXTS[language][what].format(number)}", translate(reason, language) if reason else "",
+                tone="bad" if reason else "news", page="/settings", version=number)
         self._queue(build)
 
     def language(self):
@@ -139,6 +197,6 @@ class Notifier:
         self.db.update("channels", channel["id"], error=error, sent=time.time())
 
     async def test(self, channel):
-        payload = self.payload("test", channel["name"], [TEXTS[self.language()]["test"]])
+        payload = self.payload("test", TEXTS[self.language()]["test"], channel["name"], tone="good", page="/settings")
         await self._send(channel, payload)
         self.db.update("channels", channel["id"], error="", sent=time.time())

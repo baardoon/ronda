@@ -114,6 +114,7 @@ PHRASES = [   # English, Spanish, French. The most specific first.
     ("The user is not an administrator.", "El usuario no es administrador.", "L'utilisateur n'est pas administrateur."),
     ("The Windows Update service is disabled.", "El servicio Windows Update está desactivado.", "Le service Windows Update est désactivé."),
     ("Containers cannot be checked on Windows.", "En Windows no se pueden comprobar contenedores.", "Les conteneurs ne peuvent pas être vérifiés sous Windows."),
+    ("The update would remove: {0}.", "La actualización borraría: {0}.", "La mise à jour supprimerait : {0}."),
 ]
 PATTERNS = [(re.compile(re.sub(r"\\\{\d\\\}", "(.*?)", re.escape(english)), re.S), others) for english, *others in PHRASES]
 

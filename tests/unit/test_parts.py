@@ -190,3 +190,31 @@ def test_the_table_fits_in_a_normal_terminal(monkeypatch):
     out = type("Terminal", (), {"isatty": lambda self: True})()
     assert isinstance(view.choose_view(["web1"], STEPS, out=out), view.LiveView)
     assert isinstance(view.choose_view(["web1"], ALL_STEPS, out=out), view.PlainView)
+
+
+def test_what_dnf_removes():
+    five = """Package            Arch   Version  Repository  Size
+Upgrading:
+ lab-app           noarch 2.0-1    lab         1.0 KiB
+   replacing lab-app noarch 1.0-1  lab         1.0 KiB
+Installing:
+ kernel-core       x86_64 7.2-1    updates     90 MiB
+ new-tool          noarch 2.0-1    updates     1 KiB
+   replacing old-tool noarch 1.0-1 updates     1 KiB
+Removing:
+ kernel-core       x86_64 6.9-1    updates     90 MiB
+ unused            noarch 1.0-1    updates     1 KiB
+
+Transaction Summary:
+ Upgrading:         1 package
+"""
+    assert package_manager.Dnf.removals(five) == ["old-tool", "unused"]
+    four = """Upgrading:
+ lab-app      noarch   2.0-1   lab   10 k
+Installing:
+ new-tool     noarch   2.0-1   lab   10 k
+     replacing  old-tool.noarch 1.0-1
+
+Transaction Summary
+"""
+    assert package_manager.Dnf.removals(four) == ["old-tool"]

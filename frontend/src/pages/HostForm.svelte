@@ -1,14 +1,18 @@
 <script>
   import { api, app, go, refresh, t, tr } from '../lib/app.svelte.js';
   import Copy from '../lib/Copy.svelte';
+  import System from '../lib/System.svelte';
+  import { names } from '../lib/systems.js';
   let { id = null } = $props();
   let keys = $state([]), error = $state(''), busy = $state(''), found = $state(null), failed = $state('');
   let savedId = $state(id), hadPassword = $state(false), savedKey = $state('');
-  let host = $state({ system: 'linux', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
+  let host = $state({ system: 'linux', icon: '', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
   let policies = $state([]), integrations = $state([]), guests = $state([]);
   let tags = $state(''), sudo = $state(''), removeSudo = $state(false), accepted = $state(false);
 
   const key = $derived(keys.find((k) => k.id === host.key_id));
+  const os = $derived((savedId && app.hosts?.find((h) => h.id === savedId && h.system === host.system)?.os) || {});
+  const icons = [...Object.entries(names), ...app.platforms.map((p) => [p.id, p.name])].sort((a, b) => a[1].localeCompare(b[1]));
   const windows = $derived(host.system === 'windows');
   const command = $derived(key && (windows ? forWindows(key.public) : `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${key.public}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`));
   // Groups by their number: their names change with the language of Windows.
@@ -98,6 +102,7 @@ icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
       <h2>{t('form_server')}</h2>
       <label><span>{t('name')}</span><input bind:value={host.name} required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]*" title={t('name_hint')} autocomplete="off" spellcheck="false"></label>
       <label><span>{t('system')}</span><select bind:value={host.system} onchange={systemChanged}><option value="linux">Linux</option><option value="windows">Windows Server</option></select></label>
+      <label><span>{t('icon')}</span><span class="icon"><System host={{ ...host, os }} size={20} /><select bind:value={host.icon}><option value="">{t('icon_auto')}</option>{#each icons as [value, label]}<option {value}>{label}</option>{/each}</select></span><span class="hint">{t('icon_hint')}</span></label>
       <div class="two">
         <label><span>{t('address')}</span><input bind:value={host.address} oninput={moved} required autocomplete="off" spellcheck="false"></label>
         <label><span>{t('port')}</span><input bind:value={host.port} oninput={moved} type="number" min="1" max="65535" required></label>
@@ -172,6 +177,7 @@ icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
 </div>
 
 <style>
+  .icon{display:flex;align-items:center;gap:10px}
   .checkrow{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:8px}
   .checkrow .btn{height:32px}
   .contains{grid-column:2}

@@ -16,6 +16,7 @@ from app import channels
 from app.channels import valid_url
 from app.notify import Notifier
 from app.schedules import GRACE, next_time
+from app.store import open_run
 
 MADRID = "Europe/Madrid"
 
@@ -119,6 +120,73 @@ def test_it_starts_on_its_own(client):  # noqa: F811
     runs = len(client.get("/api/runs").json())
     client.portal.call(tick, client)
     assert len(client.get("/api/runs").json()) == runs, "only once"
+
+
+@pytest.mark.parametrize("weeks, days, after, expected", [
+    ([2], [1], "2026-12-15 12:00", "2027-01-12 04:00"),       # the second Tuesday
+    ([1, 3], [1], "2026-12-02 12:00", "2026-12-15 04:00"),
+    ([5], [6], "2026-12-15 12:00", "2026-12-27 04:00"),       # the last Sunday
+    ([5], [6], "2026-12-27 12:00", "2027-01-31 04:00"),       # also in a month with five
+    ([4], [6], "2027-01-01 12:00", "2027-01-24 04:00"),
+    ([1], [4], "2027-02-05 12:00", "2027-03-05 04:00")])
+def test_weeks_of_the_month(weeks, days, after, expected):
+    assert next_time(days, "04:00", MADRID, at(after), weeks) == at(expected)
+
+
+def test_options_of_a_schedule(client):  # noqa: F811
+    for n, tags in enumerate((["auto"], ["auto", "slow"], []), 1):
+        add(client, f"web{n}", address=f"192.0.2.{n}", tags=tags)
+    number = schedule(client, target="tag", tag="auto", without="slow", parallel=1, max_failures=0, weeks=[2, 2], until="06:00")
+    saved = client.get("/api/schedules").json()[0]
+    assert (saved["count"], saved["weeks"], saved["until"], saved["parallel"], saved["max_failures"]) == (1, [2], "06:00", 1, 0)
+    run = client.post(f"/api/schedules/{number}/run").json()["run"]
+    state = finish(client, run)
+    assert [h["name"] for h in state["hosts"]] == ["web1"] and state["user"] == "admin"
+    used = open_run(client.app.state.manager.data_dir, run).state.settings
+    assert (used["parallel"], used["max_consecutive_failures"]) == (1, 0)
+    assert client.get("/api/schedules").json()[0]["next"] == saved["next"], "its own times do not change"
+    # Never in the middle of a playbook, nor a search.
+    client.put(f"/api/schedules/{number}", json={"name": "Nightly", "kind": "search", "days": [1], "time": "04:00", "timezone": MADRID, "until": "06:00"})
+    assert client.get("/api/schedules").json()[0]["until"] == ""
+
+
+def test_when_the_time_is_over_no_more_start(web, receiver):  # noqa: F811
+    client = web(FakeSteps(seconds={"a": 0.15}))
+    sign_up(client)
+    ids = [add(client, name, address=f"192.0.2.{n}") for n, name in enumerate("abc", 1)]
+    hook(client, receiver)
+
+    async def begin():
+        return client.app.state.manager.start("update", ids, "admin", limits={"parallel": 1}, until=time.time() + 0.1)
+    run = finish(client, client.portal.call(begin))
+    assert [h["status"] for h in run["hosts"]] == ["changed", "not_started", "not_started"] and run["reason"] == "window"
+    wait(lambda: receiver.received)
+    assert "2 hosts left for the next one" in receiver.received[0][1]["title"]
+
+
+def test_report(client, receiver):  # noqa: F811
+    ids = [add(client, f"web{n}", address=f"192.0.2.{n}") for n in range(1, 6)]
+    number, now = schedule(client, kind="report", parallel=3), time.time()
+
+    async def make_up():
+        db = client.app.state.db
+        for host_id in ids:
+            db.update("hosts", host_id, status="ok", checked=now, packages="[]")
+        db.update("hosts", ids[0], status="failed", message="The last run was interrupted.")
+        db.update("hosts", ids[1], packages='[{"name": "a", "security": true}, {"name": "b", "security": false}]', reboot=1)
+        db.update("hosts", ids[2], checked=now - 30 * 86400)
+        db.update("hosts", ids[3], updated=now + 5)
+    client.portal.call(make_up)
+    assert client.post(f"/api/schedules/{number}/run").json() == {"run": None, "result": "no_channels"}
+    hook(client, receiver, wanted="problems")
+    client.put("/api/profile", json={"language": "es"})
+    saved = due(client)
+    assert (saved["result"], saved["run_id"], saved["parallel"]) == ("reported", None, None)
+    wait(lambda: receiver.received)
+    sent = receiver.received[0][1]
+    assert sent["title"] == "2 de 5 equipos al día" and sent["problem"] and sent["lead"].startswith("Informe")
+    for line in ("- web1: ", "- web2: 2, 1 de seguridad", "Necesitan reiniciarse\nweb2", "Sin comprobar desde hace una semana\nweb3", "\nweb4"):
+        assert line in sent["message"], sent["message"]
 
 
 def test_the_one_running_this_is_searched(client):  # noqa: F811
@@ -257,7 +325,8 @@ def test_telegram(client, receiver, monkeypatch):  # noqa: F811
     number = channel(client, "telegram", {"chat": "42"}, BOT)
     assert send_test(client, number).status_code == 200
     path, message = receiver.received[-1]
-    assert path == f"/bot{BOT}/sendMessage" and message["chat_id"] == "42" and "it works" in message["text"]
+    assert path == f"/bot{BOT}/sendMessage" and message["chat_id"] == "42" and message["text"].startswith("<b>It works")
+    assert message["parse_mode"] == "HTML" and message["disable_notification"] is True
     receiver.answers, receiver.reply = [400, 401], {"ok": False, "description": "Bad Request: chat not found"}
     assert "chat not found" in send_test(client, number).text
     assert "does not accept the token" in send_test(client, number).text
@@ -269,7 +338,7 @@ def test_ntfy(client, receiver):  # noqa: F811
     number = channel(client, "ntfy", {"server": server, "topic": "updates"}, "tk_secret")
     assert send_test(client, number).status_code == 200
     (path, message), = receiver.received
-    assert path == "/" and message["topic"] == "updates" and message["priority"] == 3
+    assert path == "/" and message["topic"] == "updates" and message["priority"] == 2
     assert receiver.headers[0]["Authorization"] == "Bearer tk_secret"
     # The saved token does not travel to another server.
     body = {"kind": "ntfy", "name": "ntfy", "config": {"server": "https://ntfy.example.com", "topic": "updates"}}
@@ -310,7 +379,8 @@ def test_email(client, mail):  # noqa: F811
     number = channel(client, "email", config)
     client.put("/api/profile", json={"language": "es"})
     assert send_test(client, number).status_code == 200, send_test(client, number).text
-    assert "Subject: ronda: email" in mail.mails[0] and "Mensaje de prueba" in mail.mails[0]
+    assert "From: Ronda <updates@example.com>" in mail.mails[0] and "Subject: Funciona" in mail.mails[0]
+    assert "text/plain" in mail.mails[0] and "text/html" in mail.mails[0]
     assert sum(line.lower().startswith("rcpt") for line in mail.lines) == 2
     mail.recipient = "550 no"
     assert "does not accept the recipient" in send_test(client, number).text
@@ -345,3 +415,29 @@ def test_webhooks_of_the_previous_version_are_kept(tmp_path):
     old.close()
     saved = database.Database(path).one("SELECT * FROM channels")
     assert (saved["kind"], saved["secret"], saved["detail"], saved["config"]) == ("webhook", b"\x01", "example.com", "{}")
+
+
+def example(**more):
+    items = [{"name": f"web{n}", "detail": "a <b>&_x_* [l](http://e)"} for n in range(60)]
+    return {"title": "1 < 2", "lead": "Update", "tone": "bad", "link": "https://updates.example.com/#/runs/1", "open": "Open", "app": "App",
+            "sections": [{"title": "Failed", "items": items}, {"title": "Updated", "items": [{"name": "a", "detail": ""}, {"name": "b", "detail": ""}]}], **more}
+
+
+def test_each_service_gets_its_own_format(monkeypatch):
+    sent = []
+    monkeypatch.setattr(channels, "request", lambda url, payload=None, headers=None: sent.append(payload) or (200, {"result": {}}))
+    channels.Telegram.send({"chat": "1"}, BOT, example())
+    channels.Webhook.send({}, "https://hooks.slack.com/services/x", example())
+    channels.Webhook.send({}, "https://discord.com/api/webhooks/1/x", example())
+    channels.Webhook.send({}, "https://chat.example.com/hook", example())
+    telegram, slack, discord, other = sent
+    # What comes from a host is never taken as format, and cutting it leaves no mark open.
+    assert telegram["text"].startswith("<b>1 &lt; 2</b>") and "a &lt;b&gt;&amp;" in telegram["text"] and telegram["disable_notification"] is False
+    assert telegram["text"].count("<b>") == telegram["text"].count("</b>") and len(telegram["text"]) < 4096
+    assert telegram["text"].endswith('<a href="https://updates.example.com/#/runs/1">Open</a>')
+    assert slack["attachments"][0]["color"] == "#cf3434" and "<b>" not in slack["attachments"][0]["text"]
+    assert len(discord["embeds"][0]["description"]) <= 4096 and "\\_x\\_\\*" in discord["embeds"][0]["description"]
+    assert discord["allowed_mentions"] == {"parse": []} and other == example()
+    mail = channels.page(example())
+    assert "<b>" not in mail and "a, b" in mail and 'href="https://updates.example.com/#/runs/1"' in mail
+    assert "href" not in channels.page(example(link=""))

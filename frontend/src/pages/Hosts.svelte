@@ -2,11 +2,14 @@
   import { api, app, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
+  import System from '../lib/System.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
   let { selected, onfind } = $props();
   let filter = $state('all'), marked = $state([]), asking = $state(null), deleting = $state(false), returning = $state(null), dropping = $state(null), policies = $state([]);
   api('GET', '/policies').then((p) => (policies = p), () => {});
+  let tagging = $state(false), tag = $state(''), removing = $state(false);
+  const known = $derived([...new Set((removing ? chosen : hosts).flatMap((h) => h.tags))].sort());
   let error = $state(''), testing = $state(null);
 
   const hosts = $derived(app.hosts ?? []);
@@ -54,7 +57,7 @@
         {/each}
       </div>
       <div class="buttons">
-        {#if chosen.length}<span class="mid">{t('selected_n', chosen.length)}</span>{/if}
+        {#if chosen.length}<span class="mid">{t('selected_n', chosen.length)}</span><button class="btn" onclick={() => { tag = ''; removing = false; tagging = true; }}>{t('tags')}</button>{/if}
         <button class="btn" disabled={!targets.length} onclick={() => act(() => start('search', targets.map((h) => h.id)))}>{t('search_updates')}</button>
         <button class="btn" disabled={!updates.length} onclick={() => (asking = updates)}>{t('update')}</button>
       </div>
@@ -74,7 +77,7 @@
         {#each group as h (h.id)}
           <div class="row host" class:sel={h.id === selected}>
             <span><input type="checkbox" aria-label={t('select', h.name)} checked={marked.includes(h.id)} onchange={() => toggle(h.id)}></span>
-            <a href="#/hosts/{h.id}">{h.name}{#each h.tags as tag}<span class="low tag">{tag}</span>{/each}</a>
+            <a href="#/hosts/{h.id}"><System host={h} /><span class="name">{h.name}</span>{#each h.tags as tag}<span class="low tag">{tag}</span>{/each}</a>
             <span class="state {status(h)}"><Icon status={status(h)} />{label(h)}</span>
             <span>{#if h.packages?.length}{h.packages.length}{#if security(h)}<span class="low">, {t('security_n', security(h))}</span>{/if}{:else}<span class="low none-yet">—</span>{/if}</span>
             <span class="low extra">{when(h.checked)}</span><span class="low extra">{when(h.updated)}</span>
@@ -88,6 +91,7 @@
         <div class="dh">
           <h2><span class="state {status(host)}"><Icon status={status(host)} /></span>{host.name}<button class="close" onclick={() => go('/hosts')}>{t('close')}</button></h2>
           <p>{host.user}@{host.address}{host.port === 22 ? '' : ':' + host.port}</p>
+          <p class="os"><System {host} size={18} />{host.os.name || (host.system === 'windows' ? 'Windows Server' : 'Linux')}</p>
           {#if host.is_self}<p>{t('self')}</p>{/if}
           {#if testing === host.id}<p>{t('testing')}</p>
           {:else if host.message}<p class:error={host.status === 'failed'}>{tr(host.message)}</p>{/if}
@@ -121,6 +125,14 @@
     {warning} action={t('update')}
     onconfirm={() => start('update', asking.map((h) => h.id))} onclose={() => (asking = null)} />
 {/if}
+{#if tagging}
+  <Dialog title={t('tag_hosts', chosen.length)} text={chosen.map((h) => h.name).join(', ')} action={t(removing ? 'remove' : 'add')} ready={!!tag.trim() && !tag.includes(',')}
+    onconfirm={async () => { await api('POST', '/hosts/tags', { hosts: chosen.map((h) => h.id), [removing ? 'remove' : 'add']: [tag.trim()] }); await refresh(); }} onclose={() => (tagging = false)}>
+    <div class="tabs">{#each [false, true] as x}<button aria-pressed={removing === x} onclick={() => { removing = x; tag = ''; }}>{t(x ? 'remove' : 'add')}</button>{/each}</div>
+    {#if removing}<label><span>{t('tag')}</span><select bind:value={tag}><option value=""></option>{#each known as x}<option>{x}</option>{/each}</select></label>
+    {:else}<label><span>{t('tag')}</span><input bind:value={tag} maxlength="32" list="known-tags" autocomplete="off"><datalist id="known-tags">{#each known as x}<option value={x}></option>{/each}</datalist></label>{/if}
+  </Dialog>
+{/if}
 {#if deleting && host}
   <Dialog title={t('confirm_delete', host.name)} text={t('delete_text')} action={t('delete')} danger
     onconfirm={async () => { await api('DELETE', `/hosts/${host.id}`); go('/hosts'); await refresh(); }} onclose={() => (deleting = false)} />
@@ -138,7 +150,7 @@
   .tools .buttons{padding-bottom:8px}
   .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(134px,1fr) minmax(100px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
   .row>span:first-child{text-overflow:clip;padding:0}
-  .tag{margin-inline-start:8px}
+  .tag{margin-inline-start:8px}.name{margin-inline-start:9px;overflow:hidden;text-overflow:ellipsis}.os{display:flex;align-items:center;gap:7px}
   .row a{align-self:stretch;display:flex;align-items:center}
   :global(.touch) .row{grid-template-columns:44px minmax(110px,1.6fr) minmax(130px,1fr) minmax(90px,1fr) minmax(0,.8fr)}
   :global(.touch) .row>span:last-child{display:none}

@@ -1,3 +1,25 @@
+# First, so that it is known even if something below fails.
+- name: Look for products on top of the distribution
+  ansible.builtin.command:
+    argv: "{{ ['dpkg-query', '-W', '-f', '${db:Status-Status} ${Package} ${Version}\\n'] + update_platforms | map(attribute='package') }}"
+  register: update_products
+  changed_when: false
+  failed_when: false     # it answers with an error when one of them is not installed
+  when: update_platforms | length > 0 and ansible_facts.pkg_mgr == 'apt'
+
+- name: Report which system it is
+  vars:
+    installed: "{{ update_products.stdout_lines | default([]) | select('match', 'installed ') | map('split', ' ') | list }}"
+    versions: "{{ dict(installed | map(attribute=1) | zip(installed | map(attribute=2))) }}"
+    product: "{{ update_platforms | selectattr('package', 'in', versions) | first | default({}) }}"
+  ansible.builtin.set_stats:
+    data:
+      system:
+        id: "{{ product.id | default(ansible_facts.distribution | lower) }}"
+        name: >-
+          {{ product.name ~ ' ' ~ versions[product.package] if product
+             else ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version }}
+
 - name: Check that the system is supported
   ansible.builtin.assert:
     that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5', 'apk'] and ansible_facts.service_mgr in ['systemd', 'openrc']

@@ -2,6 +2,7 @@
   windows_state:
     min_build: 20348       # Windows Server 2022
     min_free_mb: "{{ update_windows_min_free_mb }}"
+  register: update_windows_system
 
 - name: Check that the host is healthy
   windows_health:
@@ -14,3 +15,6 @@
   ansible.builtin.set_stats:
     data:
       failed_units: []
+      system:
+        id: windows-server
+        name: "{{ update_windows_system.system | regex_replace('^Microsoft ', '') }}"

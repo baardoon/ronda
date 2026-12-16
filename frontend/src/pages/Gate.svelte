@@ -25,7 +25,7 @@
 
 <div class="gate">
   <form onsubmit={enter}>
-    <Logo size={76} />
+    <Logo size={108} />
     <h1>{app.project}</h1>
     {#if app.setup}
       <p>{t('welcome')}</p>

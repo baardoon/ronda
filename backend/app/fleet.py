@@ -12,7 +12,10 @@ from pathlib import Path
 import yaml
 
 from .errors import UserError
+from .integrations import PLATFORMS
 from .inventory import SAFE_NAME, Host
+
+KNOWN = [{"id": p["id"], "name": p["name"], "package": p["package"]} for p in PLATFORMS if p["package"]]
 
 DNS_NAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*\.?$")
 USER = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*\$?$")
@@ -122,6 +125,13 @@ class Workspace:
                     "update_security_only": bool(row["security_only"]),
                     "update_exclude": json.loads(row["exclude"]),
                     "update_reboot": row["reboot_policy"],
+                    "update_platforms": KNOWN,
+                    "update_removals": row["removals"],
+                    "update_restart": bool(row["restart_services"]),
+                    "update_restart_exclude_more": json.loads(row["keep_services"]),
+                    "update_clean": bool(row["clean"]),
+                    "update_min_free_mb": {"/": row["min_free_mb"], "/boot": 100},
+                    "update_check_retries": 1 + row["check_seconds"] // 5,   # one every 5 seconds
                     "update_backup": row["backup"],
                     **({"ansible_become_password": password} if password else {}),
                 }
