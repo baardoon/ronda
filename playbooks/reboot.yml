@@ -1,0 +1,9 @@
+- name: Reboot
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Reboot
+      ansible.builtin.include_role:
+        name: update
+        tasks_from: "{{ 'windows_' if ansible_shell_type | default('') == 'powershell' else '' }}reboot"

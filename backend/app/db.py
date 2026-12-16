@@ -136,6 +136,20 @@ MIGRATIONS = [
       host_id INTEGER NOT NULL REFERENCES hosts ON DELETE CASCADE, name TEXT NOT NULL, found REAL NOT NULL,
       installed REAL, run_id TEXT NOT NULL DEFAULT '', PRIMARY KEY (host_id, name, found));
     """,
+    """
+    CREATE TABLE changes (
+      system TEXT NOT NULL, name TEXT NOT NULL, current TEXT NOT NULL, candidate TEXT NOT NULL, text TEXT NOT NULL,
+      cves TEXT NOT NULL, severity TEXT NOT NULL, time REAL NOT NULL, PRIMARY KEY (system, name, current, candidate));
+    CREATE TABLE cves (
+      id TEXT PRIMARY KEY, score REAL, summary TEXT NOT NULL DEFAULT '', epss REAL, exploited INTEGER NOT NULL DEFAULT 0,
+      looked REAL NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0);
+    ALTER TABLE hosts ADD COLUMN risk TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE hosts ADD COLUMN vitals TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE hosts ADD COLUMN depends TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE policies ADD COLUMN hours TEXT NOT NULL DEFAULT '';
+    ALTER TABLE schedules ADD COLUMN waves TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE schedules ADD COLUMN progress TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 

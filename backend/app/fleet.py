@@ -143,6 +143,7 @@ class Workspace:
                     "update_min_free_mb": {"/": row["min_free_mb"], "/boot": 100},
                     "update_check_retries": 1 + row["check_seconds"] // 5,   # one every 5 seconds
                     "update_backup": row["backup"],
+                    "update_known_changes": row.get("known", []),
                     **({"ansible_become_password": password} if password else {}),
                 }
                 self.hosts.append(Host(row["name"], critical=bool(row["critical"]), is_self=bool(row["is_self"]),
@@ -150,7 +151,7 @@ class Workspace:
                                        secrets={password} if len(password) >= 4 else set(),
                                        snapshot=row["snapshot"], snapshot_ref=row["snapshot_ref"], backup=row["backup"],
                                        auto_rollback=bool(row["auto_rollback"]), provider=row.get("provider"),
-                                       restore=row.get("restore"), often_off=bool(row["often_off"]),
+                                       restore=row.get("restore"), depends=row.get("needs", ()), hours=row.get("open"), often_off=bool(row["often_off"]),
                                        server=(row["address"], row["port"])))
             self._write(self.dir / "known_hosts", "".join(known))
             self.inventory = self.dir / "inventory.yml"

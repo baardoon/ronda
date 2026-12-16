@@ -106,6 +106,8 @@ class FakePVE:
         if path == "/cluster/resources?type=vm":
             return 200, [{"vmid": v, **{k: g[k] for k in ("name", "type", "node", "status")},
                           "template": g.get("template", 0)} for v, g in self.guests.items()]
+        if path == "/cluster/status":
+            return 200, [{"type": "cluster", "name": "lab"}, {"type": "node", "name": "pve1", "ip": "192.0.2.5", "online": 1}]
         match = re.fullmatch(r"/nodes/(\w+)/tasks/(.+)/status", path)
         if match:
             return 200, self.tasks[match[2]]
@@ -117,6 +119,12 @@ class FakePVE:
         rest, taken = match[4], guest["snapshots"]
         if rest == "/feature?feature=snapshot":
             return 200, {"hasFeature": int(guest["feature"])}
+        if rest == "/config":
+            return 200, guest.get("config", {})
+        if rest == "/interfaces" and guest["type"] == "lxc":
+            return 200, [{"name": "lo", "inet": "127.0.0.1/8"}, {"name": "eth0", "inet": guest.get("inet", "192.0.2.50/24")}]
+        if rest == "/agent/network-get-interfaces" and "agent" in guest:
+            return 200, {"result": guest["agent"]}
         if rest == "/status/current":
             return 200, {"status": guest["status"]}
         if rest == "/status/start" and method == "POST":

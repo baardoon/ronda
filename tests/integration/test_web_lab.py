@@ -17,7 +17,10 @@ def test_from_an_empty_installation_to_updated_hosts(fresh, application, tmp_pat
         assert call("POST", f"/hosts/{ids[name]}/test") == {"ok": True, "message": ""}
 
     assert app.run("search", *ids.values())["status"] == "ok"
-    assert all(len(h["packages"]) == 2 for h in call("GET", "/hosts"))
+    hosts = call("GET", "/hosts")
+    assert all(len(h["packages"]) == 2 for h in hosts)
+    assert all(h["vitals"]["disks"][0]["path"] == "/" and h["vitals"]["release"] for h in hosts)
+    assert len(call("GET", f"/hosts/{ids['debian-root']}/changes")) == 2
 
     run = app.run("update", *ids.values())
     assert {h["name"]: h["status"] for h in run["hosts"]} == {

@@ -19,6 +19,10 @@ pveum acl modify /vms/101 --tokens 'updates@pve!snapshots' --roles Snapshots
 The third command shows the secret, only once. The token cannot see or touch any
 guest that is not in those lines.
 
+Only to **import hosts** with their addresses, it needs two more permissions: `VM.GuestAgent.Audit` (`VM.Monitor`
+before Proxmox VE 9), in the same role, to ask the agent of the virtual machines, and `Sys.Audit` on `/` to list
+the nodes. Without them those addresses are typed by hand.
+
 ## 2. Connect it
 
 In **Integrations**, add one with:

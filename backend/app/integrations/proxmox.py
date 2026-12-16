@@ -1,8 +1,11 @@
 """Snapshots of Proxmox VE containers and virtual machines, through its API.
 
 The token needs, on the guests: VM.Audit, VM.Snapshot, VM.Snapshot.Rollback and
-VM.PowerMgmt.
+VM.PowerMgmt. To propose hosts, optionally: Sys.Audit, for the nodes, and VM.GuestAgent.Audit
+(VM.Monitor before version 9), for the addresses of the virtual machines.
 """
+import concurrent.futures
+import contextlib
 import hashlib
 import http.client
 import json
@@ -13,6 +16,7 @@ import time
 import urllib.parse
 
 from ..errors import UserError
+from ..importing import usable
 
 
 class Proxmox:
@@ -127,6 +131,44 @@ class Proxmox:
         found = [g for g in self._call("GET", "/cluster/resources?type=vm") if not g.get("template")]
         return [{"ref": str(g["vmid"]), "name": g.get("name", ""), "detail": f"{kinds.get(g['type'], g['type'])} {g['vmid']}"}
                 for g in sorted(found, key=lambda g: g["vmid"])]
+
+    VIRTUAL = re.compile(r"^(lo|docker|veth|br-|virbr|cni|flannel|cali|tun|tap|wg|tailscale)")
+
+    def _address(self, guest):
+        """Where it is and what it runs. Each thing needs its own permission, so any of them can be missing."""
+        path, found, system = f"/nodes/{guest['node']}/{guest['type']}/{guest['vmid']}", [], "linux"
+        config = {}
+        with contextlib.suppress(UserError):
+            config = self._call("GET", path + "/config") or {}
+        if str(config.get("ostype", "")).startswith("w"):
+            system = "windows"
+        if guest.get("status") == "running":
+            with contextlib.suppress(UserError, KeyError, TypeError, AttributeError):
+                if guest["type"] == "lxc":
+                    for card in self._call("GET", path + "/interfaces") or []:
+                        if not self.VIRTUAL.match(card.get("name", "")):
+                            found += [card.get("inet"), card.get("inet6")]
+                else:
+                    for card in self._call("GET", path + "/agent/network-get-interfaces")["result"]:
+                        if not self.VIRTUAL.match(card.get("name", "")):
+                            found += [a.get("ip-address") for a in card.get("ip-addresses", [])]
+        for key in sorted(k for k in config if re.fullmatch(r"(net|ipconfig)\d+", k)):
+            found += re.findall(r"(?:^|,)ip=([\d.]+)", str(config[key]))
+        good = [a for a in map(usable, filter(None, found)) if a]
+        return next((a for a in good if ":" not in a), good[0] if good else ""), system
+
+    def machines(self):
+        found = []
+        with contextlib.suppress(UserError):
+            found = [{"name": n["name"], "address": n.get("ip", ""), "system": "linux", "running": bool(n.get("online")), "detail": self.title}
+                     for n in self._call("GET", "/cluster/status") if n.get("type") == "node"]
+        guests = sorted((g for g in self._call("GET", "/cluster/resources?type=vm") if not g.get("template")), key=lambda g: g["vmid"])
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            for guest, (address, system) in zip(guests, pool.map(self._address, guests)):
+                found.append({"name": guest.get("name") or str(guest["vmid"]), "address": address, "system": system,
+                              "running": guest.get("status") == "running", "ref": str(guest["vmid"]),
+                              "detail": f"{'CT' if guest['type'] == 'lxc' else 'VM'} {guest['vmid']}"})
+        return found
 
     def validate(self, ref):
         _, path, _ = self._guest(ref)

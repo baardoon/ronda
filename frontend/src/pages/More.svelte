@@ -1,14 +1,14 @@
 <script>
   import { app, t } from '../lib/app.svelte.js';
   import Logo from '../lib/Logo.svelte';
-  let { onfind, onlogout } = $props();
+  let { onfind, onlogout, urgent } = $props();
 </script>
 
 <div class="grid">
   <div class="top"><Logo size={76} /><div><h1>{app.project}</h1><p class="low">V: {app.version}, {app.user}</p></div></div>
   <button onclick={onfind}>{t('find')}</button>
-  {#each ['reports', 'snapshots', 'policies', 'integrations', 'keys', 'settings'] as page}
-    <a href="#/{page}">{t(page)}{#if page === 'settings' && app.newer}<span class="error">{t('new_one', app.newer)}</span>{/if}</a>
+  {#each ['vulnerabilities', 'reports', 'snapshots', 'policies', 'integrations', 'keys', 'settings'] as page}
+    <a href="#/{page}">{t(page)}{#if page === 'settings' && app.newer}<span class="error">{t('new_one', app.newer)}</span>{:else if page === 'vulnerabilities' && urgent}<span class="error">{t('hosts_n', urgent)}</span>{/if}</a>
   {/each}
   <button onclick={onlogout}>{t('logout')}</button>
   <a href="{app.url}/blob/main/LICENSE" target="_blank" rel="noreferrer" class="low">{t('license', app.license)}</a>

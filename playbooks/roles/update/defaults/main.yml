@@ -31,6 +31,10 @@ update_security_only: false
 # Packages left as they are. Accepts wildcards: linux-image-*
 update_exclude: []
 
+# Read the changelogs of what is pending, from the repositories of the host.
+update_changelogs: true
+update_known_changes: []     # name=version, those already read
+
 # What to do if an update would remove packages: allow | stop
 update_removals: allow
 

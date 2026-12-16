@@ -6,7 +6,7 @@ export const languages = { en: 'English', es: 'Español', fr: 'Français' };
 const browser = Object.keys(languages).find((code) => navigator.language?.startsWith(code)) ?? 'en';
 export const app = $state({
   project: '', user: null, setup: false, ready: false, version: '', license: '', url: '', platforms: [], language: browser, second_factor: false, passkeys: false, touch: false, phone: false, narrow: false, recovery_left: 0, newer: '',
-  path: location.hash.slice(1) || '/hosts', hosts: null, runs: [],
+  path: location.hash.slice(1) || '/hosts', hosts: null, runs: [], confirming: null,
 });
 
 // Fingers need another interface, and a small window gets it too. The styles are in touch.css.
@@ -59,7 +59,7 @@ export async function api(method, path, body, file = false) {
   const code = data?.code ?? 'error';
   const text = code === 'invalid' ? t('e_invalid', texts['f_' + data.field] ? t('f_' + data.field) : data.field)
     : texts['e_' + code] ? t('e_' + code) : tr(data?.message) || `Error ${reply.status}`;
-  throw { code, text };
+  throw { code, text, data };
 }
 
 export async function loadSession() {
@@ -71,10 +71,26 @@ export async function loadSession() {
 export async function refresh() {
   [app.hosts, app.runs] = await Promise.all([api('GET', '/hosts'), api('GET', '/runs')]);
 }
-export async function start(kind, hosts) {
-  const { id } = await api('POST', '/runs', { kind, hosts });
+// `force`: outside the hours of the policies too. Nobody gets there without being asked.
+export async function start(kind, hosts, force = false) {
+  let id;
+  try { ({ id } = await api('POST', '/runs', { kind, hosts, force })); } catch (e) {
+    if (e.code !== 'outside_hours' || force) throw e;
+    const names = e.data.hosts.join(', ');
+    // After the dialog that asked for it has gone.
+    setTimeout(() => (app.confirming = { title: t('outside_title'), text: t('outside_text', names), action: t('do_anyway'), run: () => start(kind, hosts, true) }));
+    return;
+  }
   refresh().catch(() => {});
   go('/runs/' + id);
+}
+
+// From places where the hosts are not in front, so it says which ones.
+export function confirmRun(kind, hosts) {
+  const names = hosts.map((h) => h.name).join(', ');
+  const bare = kind === 'update' ? hosts.filter((h) => !h.integration_id).map((h) => h.name) : [];
+  app.confirming = { title: hosts.length === 1 ? t(kind === 'reboot' ? 'confirm_reboot_1' : 'confirm_update_1', names) : t(kind === 'reboot' ? 'confirm_reboot' : 'confirm_update', hosts.length), text: `${hosts.length === 1 ? '' : names + '. '}${t(kind === 'reboot' ? 'reboot_text' : 'confirm_text')}`,
+    warning: bare.length ? t('no_way_back', bare.join(', ')) : '', action: t(kind === 'reboot' ? 'reboot' : 'update'), run: () => start(kind, hosts.map((h) => h.id)) };
 }
 
 // Some browsers block storage: the preference is then kept only while the page is open.

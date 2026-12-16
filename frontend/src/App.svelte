@@ -1,12 +1,14 @@
 <script>
   import { api, app, loadSession, refresh, t } from './lib/app.svelte.js';
   import Activity from './lib/Activity.svelte';
+  import Dialog from './lib/Dialog.svelte';
   import Logo from './lib/Logo.svelte';
   import Palette from './lib/Palette.svelte';
   import TouchNav from './lib/TouchNav.svelte';
   import Gate from './pages/Gate.svelte';
   import HostForm from './pages/HostForm.svelte';
   import Hosts from './pages/Hosts.svelte';
+  import Import from './pages/Import.svelte';
   import Integrations from './pages/Integrations.svelte';
   import Keys from './pages/Keys.svelte';
   import More from './pages/More.svelte';
@@ -18,10 +20,13 @@
   import Schedules from './pages/Schedules.svelte';
   import Settings from './pages/Settings.svelte';
   import Snapshots from './pages/Snapshots.svelte';
+  import Vulnerabilities from './pages/Vulnerabilities.svelte';
+  import { serious } from './lib/risk.js';
 
   let palette = $state(false), error = $state('');
   const parts = $derived(app.path.split('/').slice(1));
   const pending = $derived((app.hosts ?? []).filter((h) => h.packages?.length).length);
+  const urgent = $derived((app.hosts ?? []).filter((h) => serious(h.risk)).length);
   const running = $derived(app.runs.filter((r) => r.status === 'running').length);
 
   async function begin() {
@@ -54,10 +59,11 @@
   <Gate />
 {:else}
   <div class="shell">
-    {#if app.touch}<TouchNav page={parts[0]} {pending} {running} />{:else}<nav class="nav">
+    {#if app.touch}<TouchNav page={parts[0]} {pending} {running} {urgent} />{:else}<nav class="nav">
       <b><Logo size={48} busy={running > 0} />{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
+      <a href="#/vulnerabilities" aria-current={at('vulnerabilities')}>{t('vulnerabilities')}<i class="alert">{urgent || ''}</i></a>
       <a href="#/reports" aria-current={at('reports')}>{t('reports')}</a>
       <a href="#/snapshots" aria-current={at('snapshots')}>{t('snapshots')}</a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
@@ -77,16 +83,19 @@
       {:else if parts[0] === 'keys'}<Keys />
       {:else if parts[0] === 'schedules'}<Schedules />
       {:else if parts[0] === 'snapshots'}<Snapshots />
+      {:else if parts[0] === 'vulnerabilities'}<Vulnerabilities />
       {:else if parts[0] === 'reports'}<Reports />
       {:else if parts[0] === 'playbooks'}<Playbooks />
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />
       {:else if parts[0] === 'settings'}<Settings tab={parts[1]} />
-      {:else if parts[0] === 'more'}<More onfind={() => (palette = true)} onlogout={logout} />
+      {:else if parts[0] === 'more'}<More {urgent} onfind={() => (palette = true)} onlogout={logout} />
       {:else if parts[1] === 'new'}<HostForm />
+      {:else if parts[1] === 'import'}<Import />
       {:else if parts[2] === 'edit'}{#key parts[1]}<HostForm id={+parts[1]} />{/key}
       {:else}<Hosts selected={+parts[1] || null} onfind={() => (palette = true)} />{/if}
     </main>
   </div>
+  {#if app.confirming}{@const c = app.confirming}{#key c}<Dialog title={c.title} text={c.text} warning={c.warning} action={c.action} onconfirm={c.run} onclose={() => { if (app.confirming === c) app.confirming = null; }} />{/key}{/if}
   {#if palette}<Palette onclose={() => (palette = false)} />{/if}
 {/if}

@@ -30,6 +30,15 @@
     data:
       reboot_required: "{{ update_waiting_reboot.reboot_required }}"
 
+- name: Look at its disks and its version
+  vitals:
+  register: update_vitals
+
+- name: Report how it is
+  ansible.builtin.set_stats:
+    data:
+      vitals: "{{ update_vitals.vitals }}"
+
 - name: Check that the system is supported
   ansible.builtin.assert:
     that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5', 'apk'] and ansible_facts.service_mgr in ['systemd', 'openrc']

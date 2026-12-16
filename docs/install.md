@@ -66,6 +66,9 @@ On a phone or tablet, the menu of the browser can add it to the home screen.
 Start with a host that does not matter. If something fails, the step shows why, and
 **Retry** goes on from there.
 
+To add several at once, **Import** reads an Ansible inventory, or asks Proxmox VE what it has. The key has to be
+authorised on all of them, and their fingerprints are confirmed together.
+
 ## 4. A way back
 
 An update cannot be undone without one of these:

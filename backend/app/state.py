@@ -14,7 +14,8 @@ STEPS = ("check_before", "search", "snapshot", "upgrade", "restart", "check_afte
 # Not part of a normal update: at the end if it can go back on its own, or a run by itself.
 ROLLBACK = "rollback"
 BACKUP = "backup"       # only if some host has a command for it
-ALL_STEPS = (*STEPS, BACKUP, ROLLBACK)
+REBOOT = "reboot"       # a run by itself
+ALL_STEPS = (*STEPS, BACKUP, REBOOT, ROLLBACK)
 DONE = ("ok", "changed", "skipped")
 RETRYABLE = ("failed", "interrupted", "not_started")
 

@@ -9,8 +9,11 @@ from app.engine import Engine
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    """No test asks the real server for new versions."""
+    """No test asks the real servers."""
+    def nothing(url):
+        raise OSError("not in the tests")
     monkeypatch.setattr("app.releases.latest", lambda url: "0.0.1")
+    monkeypatch.setattr("app.advisories.fetch", nothing)
 
 
 @pytest.fixture

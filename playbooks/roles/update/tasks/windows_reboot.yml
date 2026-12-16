@@ -1,0 +1,15 @@
+- name: Reboot the host
+  ansible.windows.win_reboot:
+    reboot_timeout: "{{ [update_reboot_timeout, update_windows_reboot_timeout] | max }}"
+    post_reboot_delay: 30
+    msg: Reboot asked for
+
+- name: See whether Windows still waits for a reboot
+  windows_state:
+  register: update_windows
+
+- name: Report the reboot
+  ansible.builtin.set_stats:
+    data:
+      rebooted: true
+      reboot_required: "{{ update_windows.reboot_required }}"

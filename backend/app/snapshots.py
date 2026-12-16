@@ -20,6 +20,10 @@ class Provider(Protocol):
     def guests(self) -> list[dict]:
         """What can have snapshots: ref, name and detail. Also proves that the settings work."""
 
+    def machines(self) -> list[dict]:
+        """What could be added as hosts: name, address, system (linux or windows), running, detail,
+        and ref if it can have snapshots. What cannot be found out is left empty."""
+
     def validate(self, ref: str) -> None:
         """Fail if this one cannot have snapshots."""
 

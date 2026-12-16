@@ -4,7 +4,9 @@ The platform is a fake one, but its snapshots are real copies of what an update
 changes, so what comes back is really the previous version.
 """
 import json
+import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -102,6 +104,12 @@ def test_reboot_when_needed(cli, fresh, tmp_path):  # noqa: F811
     out = cli("run", "-l", GOOD[0], *changed)
     assert inspect("{{.State.StartedAt}}") != before, "it did not reboot"
     assert served(GOOD[0]) == ("2.0", "2.0") and "must be rebooted" not in out
+    # Asked for by a person, without updating anything.
+    before = inspect("{{.State.StartedAt}}")
+    done = subprocess.run([str(Path(sys.executable).with_name("ansible-playbook")), *changed, "-l", GOOD[0], "playbooks/reboot.yml"],
+                          cwd=Path(__file__).parents[2], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C.UTF-8"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert inspect("{{.State.StartedAt}}") != before and docker(GOOD[0], "systemctl is-active ssh") == "active"
 
 
 def test_backup_command(cli, fresh, tmp_path):  # noqa: F811

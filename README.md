@@ -16,7 +16,9 @@ does not affect the others.
 
 - Debian, Ubuntu, Fedora, Rocky Linux and Alpine, as root or with sudo.
 - Windows Server 2022 and 2025, through Windows Update. **New and experimental**: see [Windows](docs/windows.md).
+- Which vulnerabilities the pending updates fix, and which ones are being exploited.
 - Critical hosts last and one at a time. It stops after several failures in a row.
+- In waves: first some hosts and, if they go well, the rest. Hosts that need others never go at the same time.
 - Schedules, and notices by email, Telegram, ntfy or webhook.
 - Your own playbooks, from Git or from your computer.
 - Updates itself from the web, and goes back if the new version does not start.
@@ -86,6 +88,19 @@ up afterwards.
 **Snapshots** shows all of them, when each one will be deleted, and the ones that were
 not taken from here. One can be taken by hand, and the important ones can be kept.
 
+## What is urgent
+
+**Vulnerabilities** lists the ones that an update already available fixes, with the hosts that still have
+them. Each host reads them, and what changes in each package, from its own repositories: the changelogs in
+Debian and Ubuntu, the advisories in Fedora and Rocky Linux, and the security database of Alpine. Not on Windows yet.
+
+How serious they are comes from public lists: scores from NVD, the ones being exploited from CISA, and the
+chances of it from FIRST (EPSS). When a system stops being supported comes from endoflife.date. They are
+downloaded whole, once a day, so nobody learns which hosts or packages you have. A server without access to
+the Internet works the same, without that information, and it can be turned off in the same page.
+
+It is a help to decide what goes first, not a scanner: a vulnerability without an update does not appear.
+
 ## Reports
 
 Each run ends with a **summary**: what changed, what failed and why, and what is left to do. **Reports** adds
@@ -99,6 +114,13 @@ hosts, the ones with a tag, or a list. Critical hosts still go last, and it stop
 after several failures in a row. They can be limited to some weeks of the month and to
 a time after which no more hosts start. If the application was off at that time, the run
 is not started late: it waits for the next one, and tells you.
+
+**In waves**, a schedule updates first the hosts with a tag, waits for the hours or days you say and then goes
+on with the rest, only if all of them went well. If one failed and you put it right before that time, it goes on.
+The second wave installs what there is at that moment, which can be newer than what the first one tried.
+
+A policy can have **hours**: outside them no host is started, not even by a schedule. By hand, it asks first.
+Playbooks of your own do not look at them.
 
 **Notifications**, in Settings, tell you when something fails, or also when there are
 updates, by email, Telegram, ntfy or a webhook. Slack and Discord get their own format;
@@ -171,6 +193,8 @@ Set them in the inventory, for a host or a group. Defaults are in
 | `update_snapshot_ref` | How the platform calls the host. Default: its name |
 | `update_auto_rollback` | Go back if the update fails. **Undoes data too.** Default: no |
 | `update_critical` | Goes at the end, one at a time, in inventory order |
+| `update_depends` | Names of the hosts it needs. They go first, never at the same time, and if one fails this one is not touched |
+| `update_changelogs` | `false`: what changes in each package is not read. Default: yes |
 | `update_often_off` | If it does not answer, it is off, not failing. Default: no |
 | `update_self` | The machine running this tool, or its hypervisor: searched, never updated |
 | `update_min_free_mb` | Free space required, per path |
@@ -220,7 +244,7 @@ them fails on purpose. Needs a recent Docker (tested with 29) and cgroup v2.
 tests/lab/lab up                     # or use the lab by hand
 ```
 
-The interface is in `frontend` (Svelte). With Node 24: `npm ci`, then `npm run
+The interface is in `frontend` (Svelte). With Node 26: `npm ci`, then `npm run
 dev` with `ronda serve` running, or `npm run build` to let `ronda serve` show it.
 
 ## License

@@ -8,7 +8,7 @@
   const off = $derived(hosts.filter((h) => h.status === 'offline').map((h) => h.name));
   const waiting = $derived(hosts.filter((h) => h.status === 'waiting'));
   const changed = $derived(hosts.filter((h) => h.status === 'changed').length);
-  const reboot = $derived(hosts.filter((h) => (h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required)).map((h) => h.name));
+  const reboot = $derived(hosts.filter((h) => (h.steps.reboot?.data.reboot_required ?? h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required)).map((h) => h.name));
   const packages = $derived(hosts.filter((h) => h.steps.upgrade?.status === 'changed').reduce((n, h) => n + (h.steps.search?.data.packages?.length ?? 0), 0));
   const pending = $derived(hosts.reduce((n, h) => n + (h.steps.upgrade ? 0 : h.steps.search?.data.packages?.length ?? 0), 0));
   const last = $derived(hosts.flatMap((h) => run.steps.filter((s) => ['ok', 'changed', 'failed', 'interrupted'].includes(h.steps[s].status)).map((s) => ({ h, s, step: h.steps[s], at: h.steps[s].started + h.steps[s].seconds })))

@@ -1,6 +1,6 @@
 <script>
   // What a finished run leaves: how it went, what is left to do and what changed.
-  import { app, duration, fullDate, t, tr, who } from './app.svelte.js';
+  import { app, confirmRun, duration, fullDate, t, tr, who } from './app.svelte.js';
   import Groups from './Groups.svelte';
   import Icon from './Icon.svelte';
   import Packages from './Packages.svelte';
@@ -11,7 +11,7 @@
   const of = (...status) => hosts.filter((h) => status.includes(h.status));
   const failed = $derived(of('failed', 'interrupted', 'reverted'));
   const groups = $derived([
-    { status: 'changed', label: t(meta.kind === 'update' ? 'sum_updated' : 's_changed'), hosts: of('changed') },
+    { status: 'changed', label: t(meta.kind === 'update' ? 'sum_updated' : meta.kind === 'reboot' ? 'sum_rebooted' : 's_changed'), hosts: of('changed') },
     { status: 'ok', label: t(meta.kind === 'update' ? 'sum_same' : 's_ok'), hosts: of('ok', 'skipped') },
     { status: 'failed', label: t('s_failed'), hosts: of('failed') },
     { status: 'interrupted', label: t('s_interrupted'), hosts: of('interrupted') },
@@ -25,7 +25,9 @@
   const took = (h) => run.steps.reduce((n, s) => n + (h.steps[s].seconds || 0), 0);
   const slowest = $derived(hosts.length > 1 ? hosts.toSorted((a, b) => took(b) - took(a))[0] : null);
 
-  const reboot = $derived(hosts.filter((h) => (h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required)));
+  const reboot = $derived(hosts.filter((h) => (h.steps.reboot?.data.reboot_required ?? h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required)));
+  // Those that can be now: it may be an old run.
+  const waiting = $derived((app.hosts ?? []).filter((h) => h.reboot && !h.busy && !h.is_self && reboot.some((r) => r.name === h.name)));
   const services = $derived(hosts.filter((h) => h.steps.restart?.data.not_restarted?.length));
 
   // What was installed; in a search, what is waiting.
@@ -62,7 +64,7 @@
     {/if}
     {#if reboot.length || services.length}
       <p class="sub">{t('left_to_do')}</p>
-      {#if reboot.length}<p class="plain">{t('reboot_these', reboot.map((h) => h.name).join(', '))}</p>{/if}
+      {#if reboot.length}<p class="plain">{t('reboot_these', reboot.map((h) => h.name).join(', '))}</p>{#if waiting.length}<p class="plain screen"><button class="btn" onclick={() => confirmRun('reboot', waiting)}>{t('reboot_now', waiting.length)}</button></p>{/if}{/if}
       {#each services as h (h.name)}<p class="plain">{h.name}. {t('restart_later', h.steps.restart.data.not_restarted.join(', '))}</p>{/each}
     {/if}
     {#if list.length}

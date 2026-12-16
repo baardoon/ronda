@@ -1,11 +1,11 @@
 # The name of the project is only set here: the package inside is called "app".
 [build-system]
-requires = ["setuptools==80.9.0"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ronda"
-version = "0.7.5"
+version = "0.8.0"
 description = "Agentless updates for Linux servers: update, verify, recover."
 requires-python = ">=3.13"
 dependencies = [

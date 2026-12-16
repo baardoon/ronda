@@ -8,6 +8,7 @@
     ...(app.hosts ?? []).map((h) => [h.name, h.address, () => go('/hosts/' + h.id)]),
     [t('add_host'), t('action'), () => go('/hosts/new')],
     ...(idle.length ? [[t('search_updates'), t('action'), () => start('search', idle)]] : []),
+    [t('import_hosts'), t('action'), () => go('/hosts/import')], [t('vulnerabilities'), t('action'), () => go('/vulnerabilities')],
     [t('runs'), t('action'), () => go('/runs')], [t('keys'), t('action'), () => go('/keys')],
     [t('reports'), t('action'), () => go('/reports')], [t('snapshots'), t('action'), () => go('/snapshots')], [t('schedules'), t('action'), () => go('/schedules')], [t('playbooks'), t('action'), () => go('/playbooks')], [t('policies'), t('action'), () => go('/policies')], [t('integrations'), t('action'), () => go('/integrations')],
     ...['general', 'notices', 'security', 'system', 'activity'].map((x) => [`${t('settings')}: ${t('set_' + x)}`, t('action'), () => go('/settings/' + x)]),

@@ -14,7 +14,9 @@ TONES = {"problems": "bad", "changes": "news", "always": "good"}
 LISTED, DETAIL = 8, 180      # hosts of each kind, and letters about each one
 TEXTS = {
     "en": {
-        "search": "Search for updates", "update": "Update", "rollback": "Go back to snapshot",
+        "search": "Search for updates",
+        "reboot": "Reboot", "wave_failed": "The previous wave did not go well: the rest is not touched.", "outside": "All its hosts are outside the hours of their policies.", "vulns": "{0} serious vulnerabilities to fix on {1} hosts", "vuln_lead": "They are fixed by updates that are already available", "v_exploited": "Being exploited now", "v_critical": "Critical", "r_urgent": "Serious vulnerabilities", "r_attention": "Need attention", "disk": "{0} is {1}% full", "service": "{0} does not work", "unsupported": "without support since {0}", "support_ends": "supported until {0}", "rebooted": "{0} of {1} hosts rebooted",
+        "update": "Update", "rollback": "Go back to snapshot",
         "problems": "{0} of {1} hosts with problems", "pending": "{0} packages pending on {1} hosts",
         "changed": "{0} of {1} hosts updated", "altered": "changes on {0} of {1} hosts", "ok": "all well on {0} hosts", "more": "and {0} more",
         "unfinished": "a run did not finish", "window": "the time was over, {0} hosts left for the next one", "left": "Not started", "done": "Updated", "open": "Open", "test": "It works: this is how messages will arrive", "not_started": "{0} did not start", "offline": "Off: left for when they are on", "all_off": "{0} hosts are off",
@@ -25,7 +27,9 @@ TEXTS = {
         "r_reboot": "Need a reboot", "r_unseen": "Not checked for a week", "r_runs": "{0} runs since the last one",
     },
     "es": {
-        "search": "Buscar actualizaciones", "update": "Actualizar", "rollback": "Volver al snapshot",
+        "search": "Buscar actualizaciones",
+        "reboot": "Reiniciar", "wave_failed": "La oleada anterior no ha ido bien: el resto no se toca.", "outside": "Todos sus equipos están fuera del horario de su política.", "vulns": "{0} vulnerabilidades graves por corregir en {1} equipos", "vuln_lead": "Se corrigen con actualizaciones que ya están disponibles", "v_exploited": "Se están explotando ahora", "v_critical": "Críticas", "r_urgent": "Vulnerabilidades graves", "r_attention": "Necesitan atención", "disk": "{0} está al {1} %", "service": "{0} no funciona", "unsupported": "sin soporte desde el {0}", "support_ends": "con soporte hasta el {0}", "rebooted": "{0} de {1} equipos reiniciados",
+        "update": "Actualizar", "rollback": "Volver al snapshot",
         "problems": "{0} de {1} equipos con problemas", "pending": "{0} paquetes pendientes en {1} equipos",
         "changed": "{0} de {1} equipos actualizados", "altered": "cambios en {0} de {1} equipos", "ok": "todo bien en {0} equipos", "more": "y {0} más",
         "unfinished": "una ejecución no ha terminado", "window": "se acabó el horario, quedan {0} equipos para la próxima", "left": "Sin empezar", "done": "Actualizados", "open": "Abrir", "test": "Funciona: así llegarán los avisos", "not_started": "{0} no se ha iniciado", "offline": "Apagados: queda para cuando se enciendan", "all_off": "{0} equipos están apagados",
@@ -36,7 +40,9 @@ TEXTS = {
         "r_reboot": "Necesitan reiniciarse", "r_unseen": "Sin comprobar desde hace una semana", "r_runs": "{0} ejecuciones desde el anterior",
     },
     "fr": {
-        "search": "Rechercher des mises à jour", "update": "Mettre à jour", "rollback": "Revenir au snapshot",
+        "search": "Rechercher des mises à jour",
+        "reboot": "Redémarrer", "wave_failed": "La vague précédente ne s'est pas bien passée : le reste n'est pas touché.", "outside": "Toutes ses machines sont hors des horaires de leur politique.", "vulns": "{0} vulnérabilités graves à corriger sur {1} machines", "vuln_lead": "Des mises à jour déjà disponibles les corrigent", "v_exploited": "Exploitées en ce moment", "v_critical": "Critiques", "r_urgent": "Vulnérabilités graves", "r_attention": "Demandent de l'attention", "disk": "{0} est plein à {1} %", "service": "{0} ne fonctionne pas", "unsupported": "sans support depuis le {0}", "support_ends": "pris en charge jusqu'au {0}", "rebooted": "{0} machines sur {1} redémarrées",
+        "update": "Mettre à jour", "rollback": "Revenir au snapshot",
         "problems": "{0} machines sur {1} avec des problèmes", "pending": "{0} paquets en attente sur {1} machines",
         "changed": "{0} machines sur {1} mises à jour", "altered": "changements sur {0} machines sur {1}", "ok": "tout va bien sur {0} machines", "more": "et {0} de plus",
         "unfinished": "une exécution n'est pas allée au bout", "window": "l'horaire est terminé, il reste {0} machines pour la prochaine fois", "left": "Non commencées", "done": "Mises à jour", "open": "Ouvrir", "test": "Cela fonctionne : voici comment arriveront les messages", "not_started": "{0} n'a pas démarré", "offline": "Éteintes : ce sera fait à leur démarrage", "all_off": "{0} machines sont éteintes",
@@ -82,17 +88,19 @@ def describe(state, kind, user, language):
         level, title = "problems", text["window"].format(len(left))
     elif state.status != "ok":
         level, title = "problems", text["unfinished"]
+    elif left:     # outside the hours of their policies
+        level, title = "problems", text["window"].format(len(left))
     elif pending:
         level, title = "changes", text["pending"].format(sum(map(len, pending.values())), len(pending))
     elif changed and kind != "search":
-        level, title = "changes", text["altered" if kind == "playbook" else "changed"].format(len(changed), len(hosts))
+        level, title = "changes", text[{"playbook": "altered", "reboot": "rebooted"}.get(kind, "changed")].format(len(changed), len(hosts))
     elif len(off) == len(hosts):
         level, title = "always", text["all_off"].format(len(off))
     else:
         level, title = "always", text["ok"].format(len(hosts) - len(off))
     sections = [
         ("r_failed", [(h.name, translate(h.message or h.status, language)) for h in bad]),
-        ("left", [(h.name, "") for h in left]),
+        ("left", [(h.name, translate(h.message, language)) for h in left]),
         ("offline", [(h.name, "") for h in off]),
         ("r_pending", [(name, counted(packages, language)) for name, packages in pending.items()]),
         ("done", [(h.name, "") for h in changed] if kind != "search" else []),
@@ -108,6 +116,10 @@ def describe_report(facts, language):
     behind = {*facts["failed"], *facts["pending"], *facts["unseen"]}
     sections = [
         ("r_failed", [(name, translate(why, language)) for name, why in facts["failed"].items()]),
+        ("r_urgent", [(name, ", ".join(f"{text[what]}: {n}" for what, n in zip(("v_exploited", "v_critical"), counts) if n))
+                      for name, counts in facts["urgent"].items()]),
+        ("r_attention", [(name, ", ".join(text[p["what"]].format(p["name"], p.get("used")) for p in found))
+                         for name, found in facts["attention"].items()]),
         ("r_pending", [(name, text["r_security"].format(n, safe) if safe else str(n)) for name, (n, safe) in facts["pending"].items()]),
         *((heading, [(name, "") for name in facts[key]])
           for heading, key in (("r_reboot", "reboot"), ("r_unseen", "unseen"), ("r_updated", "updated")))]
@@ -158,6 +170,22 @@ class Notifier:
             return "problems", self.payload("report", title, lead, sections, tone, "/reports", report=facts)
         self._queue(build)
         return bool(self.db.one("SELECT 1 FROM channels"))
+
+    def vulnerabilities(self, items):
+        """New ones, that some host can already fix. Being exploited is a problem; critical, only news."""
+        hosts, urgent = {h["name"] for i in items for h in i["hosts"]}, [i for i in items if i["exploited"]]
+
+        def detail(item):
+            return f"{', '.join(item['packages'][:3])} · {', '.join(h['name'] for h in item['hosts'][:5])}"
+
+        def build(language):
+            text = TEXTS[language]
+            sections = [listed(text[heading], [(i["id"], detail(i)) for i in found], language)
+                        for heading, found in (("v_exploited", urgent), ("v_critical", [i for i in items if not i["exploited"]])) if found]
+            return "problems" if urgent else "changes", self.payload(
+                "vulnerabilities", text["vulns"].format(len(items), len(hosts)), text["vuln_lead"], sections,
+                "bad" if urgent else "news", "/vulnerabilities", vulnerabilities=[i["id"] for i in items])
+        self._queue(build)
 
     def version(self, what, number, reason=""):
         """About this application itself: there is a new version, or it has changed."""

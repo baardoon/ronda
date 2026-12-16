@@ -12,7 +12,8 @@ IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
 DOMAIN = re.compile(r"(?:https?://|[\w.+-]@)([A-Za-z0-9.-]+\.[A-Za-z]{2,})"
                     r"|(?<![\w.])((?:[\w-]+\.)+(?:lan|local|home|internal|intranet))\b")
 PUBLIC = {"github.com", "docs.ansible.com", "fonts.googleapis.com", "ansible.builtin.local", "svelte.dev", "www.w3.org",
-          "api.telegram.org", "hooks.slack.com", "discord.com", "discordapp.com", "ntfy.sh", "docs.docker.com", "api.github.com", "raw.githubusercontent.com"}
+          "api.telegram.org", "hooks.slack.com", "discord.com", "discordapp.com", "ntfy.sh", "docs.docker.com", "api.github.com", "nvd.nist.gov", "www.cisa.gov", "epss.empiricalsecurity.com",
+          "endoflife.date", "secdb.alpinelinux.org", "raw.githubusercontent.com"}
 
 
 def files(*folders):

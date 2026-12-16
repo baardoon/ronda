@@ -12,3 +12,17 @@
       packages: "{{ update_pending.packages }}"
       removals: "{{ update_pending.removals }}"
       left_out: "{{ update_pending.left_out }}"
+
+- name: Look at what changes in them
+  changes:
+    packages: "{{ update_pending.packages }}"
+    known: "{{ update_known_changes }}"
+  register: update_changes
+  ignore_errors: true     # the search is already done
+  when: update_changelogs and update_pending.packages | length > 0
+
+- name: Report what changes
+  ansible.builtin.set_stats:
+    data:
+      changes: "{{ update_changes.changes }}"
+  when: update_changes.changes is defined

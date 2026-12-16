@@ -6,10 +6,11 @@
   let { id = null } = $props();
   let keys = $state([]), error = $state(''), busy = $state(''), found = $state(null), failed = $state('');
   let savedId = $state(id), hadPassword = $state(false), savedKey = $state('');
-  let host = $state({ system: 'linux', icon: '', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, often_off: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
+  let host = $state({ system: 'linux', icon: '', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, often_off: false, depends: [], checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
   let policies = $state([]), integrations = $state([]), guests = $state([]);
   let tags = $state(''), sudo = $state(''), removeSudo = $state(false), accepted = $state(false);
 
+  const others = $derived((app.hosts ?? []).filter((h) => h.id !== savedId));
   const key = $derived(keys.find((k) => k.id === host.key_id));
   const os = $derived((savedId && app.hosts?.find((h) => h.id === savedId && h.system === host.system)?.os) || {});
   const icons = [...Object.entries(names), ...app.platforms.map((p) => [p.id, p.name])].sort((a, b) => a[1].localeCompare(b[1]));
@@ -168,6 +169,8 @@ icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
       <label class="check"><input type="checkbox" bind:checked={host.is_self}>{t('is_self')}</label>
       <label class="check"><input type="checkbox" bind:checked={host.often_off}>{t('often_off')}</label>
       {#if host.often_off}<p class="hint">{t('often_off_hint')}</p>{/if}
+      {#if others.length}<details open={host.depends.length > 0}><summary>{t('depends')}</summary><div><p class="hint">{t('depends_hint')}</p>
+        <fieldset>{#each others as h (h.id)}<label class="check"><input type="checkbox" value={h.id} bind:group={host.depends}>{h.name}</label>{/each}</fieldset></div></details>{/if}
     </section>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if failed}<p class="error" role="alert">{t('saved_failed')} {failed}</p>{/if}
@@ -183,7 +186,7 @@ icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
   .checkrow{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:8px}
   .checkrow .btn{height:32px}
   .contains{grid-column:2}
-  .link{text-decoration:underline}
+  .link{text-decoration:underline}fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 14px}
   select{width:auto}
   :global(.touch) .checkrow .btn{height:46px}
   :global(.phone) .checkrow{grid-template-columns:minmax(0,1fr) auto}:global(.phone) .checkrow input{grid-row:2;grid-column:1/-1}:global(.phone) .checkrow .contains{grid-row:3}

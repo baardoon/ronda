@@ -8,7 +8,7 @@ export const list = $state({ ...none, sort: saved.sort ?? 'name', down: saved.do
 
 export function order(by) {
   // Amounts and dates are asked for from the top; a name, from the A.
-  list.down = list.sort === by ? !list.down : by === 'pending' || by === 'checked' || by === 'updated';
+  list.down = list.sort === by ? !list.down : by === 'pending' || by === 'risk' || by === 'checked' || by === 'updated';
   list.sort = by;
   try { localStorage.setItem(KEY, JSON.stringify({ sort: list.sort, down: list.down })); } catch { /* private window */ }
 }

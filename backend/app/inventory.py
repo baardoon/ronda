@@ -30,6 +30,8 @@ class Host:
     provider: object = None         # instead of the one in the settings
     often_off: bool = False         # not answering is normal, not a failure
     server: tuple = ()              # address and port, to know whether it answers
+    depends: tuple = ()             # hosts it needs: never touched at the same time, and those go first
+    hours: object = None            # when it can be touched: a function of the time, or None for always
     restore: dict | None = None     # snapshot to return to, when that is what the run does
 
 
@@ -83,6 +85,8 @@ def parse_inventory(names, variables):
             auto_rollback=_true(v.get("update_auto_rollback")),
             backup=str(v.get("update_backup") or "").strip(),
             critical=_true(v.get("update_critical")),
+            depends=tuple(v.get("update_depends") or ()) if isinstance(v.get("update_depends"), (list, type(None)))
+            else (str(v["update_depends"]),),
             often_off=_true(v.get("update_often_off")) and not JUMP.search(route),   # it cannot be known
             server=(str(v.get("ansible_host", name)), int(v.get("ansible_port", 22))),
             is_self=local or _true(v.get("update_self")),

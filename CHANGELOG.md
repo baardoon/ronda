@@ -1,5 +1,33 @@
 # Changes
 
+## 0.8.0
+
+Know what is urgent:
+
+- **Vulnerabilities**, a new page: those that the pending updates fix, which ones are being exploited, how
+  serious they are and on which hosts. A notification tells about each serious one, once. Each host reads
+  them from its own repositories; how serious they are comes from public lists that are downloaded whole,
+  so nothing about the hosts is sent. It can be turned off in that page.
+- **What changes in each package**, before updating it: open it in the page of the host.
+- Hosts can be ordered by **risk**.
+- **Condition** of each host: its disks, services that do not work, and until when its system is supported.
+
+Update with less risk:
+
+- **In waves**: a schedule can update first the hosts with a tag, wait for hours or days, and go on with the
+  rest only if they went well.
+- **Hosts that need others**, such as a DNS or a database: they are never updated at the same time, and if
+  the one they need fails, they are not touched.
+- **Hours** in each policy: outside them, its hosts are neither updated nor rebooted without asking.
+
+Less work by hand:
+
+- **Reboot** one or several hosts, checking them before and after. It can be scheduled too.
+- **Import hosts** from an Ansible inventory or from a platform, confirming their fingerprints at once.
+
+Besides, a package that fixes a known vulnerability counts as a security update, also in Alpine. The
+interface is built with Node 26.
+
 ## 0.7.5
 
 - **Settings** in tabs: general, notifications, account and security, system and activity.

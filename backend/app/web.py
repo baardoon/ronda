@@ -24,12 +24,13 @@ from starlette.requests import HTTPConnection
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import AfterValidator, Base64Bytes, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, copies, fleet, notify, passkeys, reports, repositories, vault
+from . import auth, copies, fleet, health, importing, notify, passkeys, reports, repositories, vault
+from .advisories import Advisories
 from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
 from .integrations import PLATFORMS, PROVIDERS
-from .manager import LIMITS, ROWS, InUse, Manager, output
+from .manager import LIMITS, ROWS, InUse, Manager, output, seen
 from .messages import LANGUAGES, PHRASES
 from .releases import Releases
 from .schedules import Scheduler, next_time
@@ -166,6 +167,7 @@ class HostBody(Body):
     critical: bool = False
     is_self: bool = False
     often_off: bool = False
+    depends: list[int] = Field([], max_length=50)             # hosts it needs
     tags: list[Tag] = Field([], max_length=20)
     checks: list[Annotated[dict, must(fleet.valid_check)]] = Field([], max_length=20)
     policy_id: int | None = None                              # None: the default one
@@ -188,6 +190,13 @@ class Copy(Body):
     secret: str = Field(min_length=12, max_length=256)       # of the file
 
 
+class Hours(Body):
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
+    since: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    until: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    timezone: Annotated[str, must(lambda name: name in available_timezones())]
+
+
 class PolicyBody(Body):
     name: Text
     security_only: bool = False
@@ -205,6 +214,7 @@ class PolicyBody(Body):
     clean: bool = False
     min_free_mb: int = Field(500, ge=50, le=100_000)
     check_seconds: int = Field(25, ge=0, le=1800)
+    hours: Hours | None = None                                            # when its hosts can be touched. None: always
 
 
 class Connection(Body):
@@ -222,18 +232,38 @@ class Confirmation(Body):
 
 
 class NewRun(Body):
-    kind: Literal["search", "update"]
+    kind: Literal["search", "update", "reboot"]
     hosts: list[int] = Field(min_length=1, max_length=1000)
+    force: bool = False      # outside the hours of their policies too
 
 
 class Retry(Body):
     hosts: list[str] = Field([], max_length=1000)
 
 
+class Wave(Body):
+    tag: Tag
+    wait: int = Field(ge=0, le=720)     # hours from when it ends well until the next one
+
+
+class WaveAction(Body):
+    action: Literal["now", "cancel"]
+
+
+class Switch(Body):
+    check: bool
+
+
+class ImportFrom(Body):
+    text: str = Field("", max_length=1_000_000)
+    integration_id: int | None = None
+
+
 class ScheduleBody(Body):
     name: Text
     enabled: bool = True
-    kind: Literal["search", "update", "playbook", "report"]
+    kind: Literal["search", "update", "reboot", "playbook", "report"]
+    waves: list[Wave] = Field([], max_length=5)      # those that go first, by their tag; then, the rest
     repository_id: int | None = None
     playbook: str = Field("", max_length=500)
     snapshot: bool = False
@@ -650,13 +680,16 @@ async def delete_key(key_id: int, user: User, request: Request):
 
 # Hosts
 
-def public_host(row, busy):
+def public_host(row, busy, ends):
     row = {k: v for k, v in row.items() if k not in ("sudo_password", "private")} | {
         "has_sudo_password": bool(row["sudo_password"]), "fingerprint": fleet.fingerprint(row["host_key"]),
         "busy": row["name"] in busy}
     for name in ("tags", "checks", "packages", "left_out"):
         row[name] = json.loads(row[name]) if row[name] else ([] if name != "packages" else None)
-    row["os"] = json.loads(row["os"])
+    for name in ("os", "risk", "vitals", "depends"):
+        row[name] = json.loads(row[name])
+    row["support_end"] = ends(row["os"], row["vitals"])
+    row["health"] = health.problems(row["vitals"], row["support_end"])
     row["waiting"] = json.loads(row["waiting"]) if row["waiting"] else None
     for name in ("critical", "is_self", "reboot", "often_off"):
         row[name] = bool(row[name])
@@ -667,7 +700,8 @@ def public_host(row, busy):
 async def list_hosts(request: Request):
     app = request.app.state
     busy = app.manager.busy_hosts()
-    hosts = [public_host(r, busy) for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name")]
+    ends = app.advisories.support()
+    hosts = [public_host(r, busy, ends) for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name")]
     for host in hosts:
         # Those of the machine it was before, if it was changed, cannot be used.
         host["snapshots"] = app.db.all(
@@ -685,7 +719,34 @@ async def scan_host(body: Scan):
     return {"host_key": key, "fingerprint": fleet.fingerprint(key)}
 
 
-def host_values(body, app):
+def in_circle(app, host_id, depends):
+    """Whether some of those it needs, or the ones they need, needs it."""
+    needs = {r["id"]: json.loads(r["depends"]) for r in app.db.all("SELECT id, depends FROM hosts")}
+    left, seen_already = list(depends), set()
+    while left:
+        number = left.pop()
+        if number == host_id:
+            return True
+        if number not in seen_already:
+            seen_already.add(number)
+            left += needs.get(number, [])
+    return False
+
+
+@private.post("/hosts/import")
+async def propose_hosts(body: ImportFrom, request: Request):
+    """Only what there is: each one is added later like any other, after confirming its fingerprint."""
+    app = request.app.state
+    if body.integration_id:
+        provider = app.manager.provider(body.integration_id)
+        found = await asyncio.to_thread(importing.from_platform, provider)
+        found = [{**f, "integration_id": body.integration_id if f["ref"] else None} for f in found]
+    else:
+        found = await asyncio.to_thread(importing.from_inventory, body.text)
+    return importing.proposed(found, app.db.all("SELECT name, address, port, integration_id, snapshot_ref FROM hosts"))
+
+
+def host_values(body, app, host_id=None):
     windows = body.system == "windows"
     if not (fleet.WINDOWS_USER if windows else fleet.USER).match(body.user):
         raise Problem(422, "invalid", field="user")
@@ -700,7 +761,9 @@ def host_values(body, app):
     if bool(body.integration_id) != bool(body.snapshot_ref):
         raise Problem(422, "no_guest")
     values = body.model_dump(exclude={"sudo_password"})
-    values.update(tags=json.dumps(sorted(set(body.tags))), checks=json.dumps(body.checks))
+    if not set(body.depends) <= {r["id"] for r in app.db.all("SELECT id FROM hosts")} or in_circle(app, host_id, body.depends):
+        raise Problem(422, "circle", field="depends")
+    values.update(tags=json.dumps(sorted(set(body.tags))), checks=json.dumps(body.checks), depends=json.dumps(sorted(set(body.depends))))
     if body.sudo_password is not None:
         values["sudo_password"] = app.vault.encrypt(body.sudo_password)
     return values
@@ -751,7 +814,7 @@ async def edit_host(host_id: int, body: HostBody, user: User, request: Request):
     again = {"os": "{}"} if body.system != row["system"] else {}
     if row["waiting"] and not body.often_off:
         again["waiting"] = ""
-    app.db.update("hosts", host_id, **host_values(body, app), **again)
+    app.db.update("hosts", host_id, **host_values(body, app, host_id), **again)
     app.db.audit(user["name"], "host_edited", body.name)
 
 
@@ -761,6 +824,33 @@ async def host_history(host_id: int, request: Request, before: float | None = No
         "SELECT run_id, time, kind, status, message, packages FROM history WHERE host_id = ? AND time < ? ORDER BY time DESC LIMIT 20",
         host_id, before or 1e12)
     return [{**r, "packages": json.loads(r["packages"])} for r in rows]
+
+
+@private.get("/hosts/{host_id}/changes")
+async def host_changes(host_id: int, request: Request):
+    """What is pending, with what changes in each package."""
+    app = request.app.state
+    row = app.db.one("SELECT * FROM hosts WHERE id = ?", host_id)
+    if not row:
+        raise Problem(404, "not_found")
+    return app.advisories.of_host(row)
+
+
+@private.get("/vulnerabilities")
+async def list_vulnerabilities(request: Request):
+    return request.app.state.advisories.all()
+
+
+@private.put("/vulnerabilities")
+async def set_vulnerabilities(body: Switch, user: User, request: Request):
+    request.app.state.advisories.configure(body.check)
+    request.app.state.db.audit(user["name"], "settings_changed")
+
+
+@private.post("/vulnerabilities/check")
+async def look_for_vulnerabilities(request: Request):
+    await request.app.state.advisories.look()
+    return request.app.state.advisories.all()
 
 
 @private.get("/reports")
@@ -790,6 +880,9 @@ async def delete_host(host_id: int, user: User, request: Request):
     app = request.app.state
     row = idle_host(app, host_id)
     app.db.run("DELETE FROM hosts WHERE id = ?", host_id)
+    for other in app.db.all("SELECT id, depends FROM hosts"):       # its number can be used again
+        if host_id in json.loads(other["depends"]):
+            app.db.update("hosts", other["id"], depends=json.dumps([i for i in json.loads(other["depends"]) if i != host_id]))
     app.db.audit(user["name"], "host_deleted", row["name"])
 
 
@@ -800,8 +893,7 @@ async def test_host(host_id: int, request: Request):
     row = app.db.one(f"{ROWS} WHERE hosts.id = ?", host_id)
     result = await app.manager.test(row)
     failed = result.status == "failed"
-    seen = {"os": json.dumps(result.data["system"])} if result.data.get("system") else {}
-    app.db.update("hosts", host_id, status="failed" if failed else "ok", message=result.message, **seen)
+    app.db.update("hosts", host_id, status="failed" if failed else "ok", message=result.message, **seen(result.data))
     return {"ok": not failed, "message": result.message}
 
 
@@ -812,12 +904,13 @@ async def list_policies(request: Request):
     rows = request.app.state.db.all(
         "SELECT *, (SELECT count(*) FROM hosts WHERE coalesce(policy_id, 1) = policies.id) AS hosts"
         " FROM policies ORDER BY id != 1, name")
-    return [{**r, **{name: json.loads(r[name]) for name in ("exclude", "keep_services")},
+    return [{**r, "hours": json.loads(r["hours"]) if r["hours"] else None, **{name: json.loads(r[name]) for name in ("exclude", "keep_services")},
              **{name: bool(r[name]) for name in ("security_only", "auto_rollback", "restart_services", "clean")}} for r in rows]
 
 
 def policy_values(body):
-    return {**body.model_dump(), "exclude": json.dumps(body.exclude), "keep_services": json.dumps(body.keep_services)}
+    return {**body.model_dump(), "exclude": json.dumps(body.exclude), "keep_services": json.dumps(body.keep_services),
+            "hours": body.hours.model_dump_json() if body.hours and body.hours.since != body.hours.until else ""}
 
 
 @private.post("/policies", status_code=201)
@@ -1000,7 +1093,12 @@ async def list_runs(request: Request, before: float | None = None):
 
 @private.post("/runs", status_code=201)
 async def start_run(body: NewRun, user: User, request: Request):
-    return {"id": request.app.state.manager.start(body.kind, body.hosts, user["name"])}
+    manager = request.app.state.manager
+    if body.kind != "search" and not body.force:
+        outside = manager.outside(body.hosts, time.time())
+        if outside:
+            raise Problem(409, "outside_hours", hosts=[r["name"] for r in outside])
+    return {"id": manager.start(body.kind, body.hosts, user["name"], force=body.force)}
 
 
 @private.post("/runs/{run_id}/seen")
@@ -1220,12 +1318,17 @@ def schedule_values(body, db):
         body.repository_id, body.playbook, body.snapshot = None, "", False
     if body.target == "tag" and not body.tag or body.target == "hosts" and not body.hosts:
         raise Problem(422, "no_target")
-    if body.kind != "update" or body.until == body.time:
+    if body.kind not in ("update", "reboot"):
+        body.waves = []
+    if len({w.tag for w in body.waves}) != len(body.waves):
+        raise Problem(422, "invalid", field="waves")
+    if body.kind not in ("update", "reboot") or body.until == body.time:
         body.until = ""      # a playbook cut halfway is worse than one that ends late
     if body.kind == "report":
         body.parallel = body.max_failures = None
     days, weeks = sorted(set(body.days)), sorted(set(body.weeks))
     return {**body.model_dump(), "days": json.dumps(days), "weeks": json.dumps(weeks), "hosts": json.dumps(body.hosts),
+            "waves": json.dumps([w.model_dump() for w in body.waves]),
             "next": next_time(days, body.time, body.timezone, time.time(), weeks)}
 
 
@@ -1233,6 +1336,7 @@ def schedule_values(body, db):
 async def list_schedules(request: Request):
     app = request.app.state
     return [{**r, "enabled": bool(r["enabled"]), "snapshot": bool(r["snapshot"]), "days": json.loads(r["days"]), "weeks": json.loads(r["weeks"]), "hosts": json.loads(r["hosts"]),
+             "waves": json.loads(r["waves"]), "progress": json.loads(r["progress"]) if r["progress"] else None,
              "count": len(app.scheduler.targets(r))} for r in app.db.all("SELECT * FROM schedules ORDER BY name")]
 
 
@@ -1247,8 +1351,12 @@ async def add_schedule(body: ScheduleBody, user: User, request: Request):
 @private.put("/schedules/{schedule_id}")
 async def edit_schedule(schedule_id: int, body: ScheduleBody, user: User, request: Request):
     db = request.app.state.db
-    if not db.update("schedules", schedule_id, **schedule_values(body, db)):
+    before, values = db.one("SELECT * FROM schedules WHERE id = ?", schedule_id), schedule_values(body, db)
+    if not before:
         raise Problem(404, "not_found")
+    if any(before[name] != values[name] for name in ("kind", "waves", "target", "tag", "hosts", "without")):
+        values["progress"] = ""     # the waves that were left were those of before
+    db.update("schedules", schedule_id, **values)
     db.audit(user["name"], "schedule_saved", body.name)
 
 
@@ -1259,12 +1367,32 @@ async def run_schedule(schedule_id: int, user: User, request: Request):
     saved = app.db.one("SELECT * FROM schedules WHERE id = ?", schedule_id)
     if not saved:
         raise Problem(404, "not_found")
+    if saved["progress"]:
+        raise Problem(409, "waves_left")
     run_id, result = app.scheduler.start(saved, user["name"])
     if not run_id and saved["kind"] != "report":
-        raise Problem(409, "in_use" if result == "busy" else "no_hosts")
+        raise Problem(409, {"busy": "in_use", "outside": "outside_hours"}.get(result, "no_hosts"), hosts=[])
     app.db.update("schedules", schedule_id, last=time.time(), run_id=run_id, result=result)
     app.db.audit(user["name"], "schedule_run", saved["name"])
     return {"run": run_id, "result": result}
+
+
+@private.post("/schedules/{schedule_id}/waves")
+async def go_on_with_waves(schedule_id: int, body: WaveAction, user: User, request: Request):
+    """Start the next wave without waiting, or leave it."""
+    app = request.app.state
+    saved = app.db.one("SELECT * FROM schedules WHERE id = ?", schedule_id)
+    if not saved or not saved["progress"]:
+        raise Problem(404, "not_found")
+    run_id = None
+    if body.action == "cancel":
+        app.db.update("schedules", schedule_id, progress="")
+    else:
+        run_id = app.scheduler.advance(saved, time.time(), user["name"])
+        if not run_id:
+            raise Problem(409, "in_use")
+    app.db.audit(user["name"], "waves_" + body.action, saved["name"])
+    return {"run": run_id}
 
 
 @private.delete("/schedules/{schedule_id}")
@@ -1548,7 +1676,8 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
         always = [asyncio.create_task(app.state.manager.keep_expiring()),
                   asyncio.create_task(app.state.manager.keep_waking()),
                   asyncio.create_task(app.state.scheduler.keep_running()),
-                  asyncio.create_task(app.state.releases.keep_looking())]
+                  asyncio.create_task(app.state.releases.keep_looking()),
+                  asyncio.create_task(app.state.advisories.keep_looking())]
         yield
         for task in always:
             task.cancel()
@@ -1565,6 +1694,7 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
     app.state.setup = None if db.one("SELECT 1 FROM users") else auth.SetupCode()
     app.state.manager = manager = Manager(db, secrets, data_dir, run_step)
     app.state.notifier = manager.notifier = notify.Notifier(db, secrets, PROJECT, manager.tasks)
+    app.state.advisories = manager.advisories = Advisories(db, manager, manager.notifier)
     app.state.scheduler = Scheduler(db, manager, manager.notifier)
     app.state.releases = Releases(db, manager, manager.notifier, PROJECT)
     app.state.proxies = Proxies(trusted_proxies)

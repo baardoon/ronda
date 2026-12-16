@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import json
 import logging
 import time
@@ -15,7 +16,8 @@ from .integrations import PROVIDERS
 from .playbook_run import PlaybookRun
 from .repositories import export
 from .runner import AnsibleStep, StepResult
-from .state import ROLLBACK, STEPS
+from .schedules import open_at
+from .state import REBOOT, ROLLBACK, STEPS
 from .store import Redactor, Run, open_run
 
 log = logging.getLogger("uvicorn.error")
@@ -23,14 +25,23 @@ KINDS = {
     "search": ("check_before", "search"),
     "update": STEPS,
     "rollback": (ROLLBACK, "search"),
+    "reboot": ("check_before", REBOOT, "check_after"),
 }
 DEFAULTS = {"parallel": 3, "max_consecutive_failures": 3, "step_timeout": 3600, "snapshot_days": 7}
 WINDOWS_TIMEOUT = 4 * 3600
 LIMITS = {"parallel": (1, 50), "max_consecutive_failures": (0, 1000), "step_timeout": (60, 86400),
           "snapshot_days": (0, 365)}   # 0: never deleted
 ROWS = """SELECT hosts.*, keys.private, security_only, exclude, snapshot, auto_rollback, policies.reboot AS reboot_policy,
-  policies.snapshot_days, snapshot_max, removals, restart_services, keep_services, clean, min_free_mb, check_seconds
+  policies.snapshot_days, snapshot_max, hours, removals, restart_services, keep_services, clean, min_free_mb, check_seconds
   FROM hosts JOIN keys ON keys.id = key_id JOIN policies ON policies.id = coalesce(policy_id, 1)"""
+
+
+def seen(data):
+    """What the first check says of a host, whatever comes after it."""
+    values = {"os": json.dumps(data["system"])} if data.get("system") else {}
+    if data.get("vitals"):
+        values["vitals"] = json.dumps({**data["vitals"], "failed": data.get("failed_units") or []})
+    return values
 
 
 class InUse(UserError):
@@ -44,7 +55,7 @@ class Manager:
         self.active = {}        # run id -> Engine
         self.tasks = set()
         self.closing = False
-        self.notifier = None
+        self.notifier = self.advisories = None
         self.working = set()    # hosts with an operation outside a run
 
     def settings(self):
@@ -67,7 +78,33 @@ class Manager:
             if number and number not in providers:
                 providers[number] = self.provider(number)
             row["provider"] = providers.get(number)
+            row["known"] = self.advisories.known(row) if self.advisories else []
         return rows
+
+    # Hosts that need others, and when they can be touched
+
+    def needed(self):
+        """name -> the names of those it depends on."""
+        rows = self.db.all("SELECT id, name, depends FROM hosts")
+        names = {r["id"]: r["name"] for r in rows}
+        return {r["name"]: tuple(names[i] for i in json.loads(r["depends"]) if i in names) for r in rows}
+
+    def _elsewhere(self, engine, name):
+        needed = self.needed()
+        related = {*needed.get(name, ()), *(other for other, needs in needed.items() if name in needs)}
+        return any(related & other.running for other in self.active.values() if other is not engine and getattr(other, "changing", False))
+
+    def outside(self, ids, now):
+        """Those whose policy does not let them be touched at this moment."""
+        rows = [self.db.one(f"{ROWS} WHERE hosts.id = ?", i) for i in dict.fromkeys(ids)]
+        return [r for r in rows if r and r["hours"] and not open_at(json.loads(r["hours"]), now)]
+
+    def allowed(self, ids, now):
+        shut = {r["id"] for r in self.outside(ids, now)}
+        return [i for i in ids if i not in shut]
+
+    def support(self):
+        return self.advisories.support() if self.advisories else lambda system, vitals: ""
 
     def provider(self, integration_id):
         saved = self.db.one("SELECT * FROM integrations WHERE id = ?", integration_id)
@@ -97,9 +134,13 @@ class Manager:
         task.add_done_callback(self.tasks.discard)
         return engine.run.id
 
-    def start(self, kind, ids, user, snapshot=None, limits=None, until=None):
-        """`until`: from that moment no more hosts are started."""
-        rows = self._rows(ids)
+    def start(self, kind, ids, user, snapshot=None, limits=None, until=None, force=False):
+        """`until`: from that moment no more hosts are started. `force`: whatever the hours of their policies are."""
+        rows, needed = self._rows(ids), self.needed()
+        for row in rows:
+            row["needs"] = needed[row["name"]]
+            if row["hours"] and kind in ("update", "reboot") and not force:
+                row["open"] = functools.partial(open_at, json.loads(row["hours"]))
         steps = KINDS[kind]
         if snapshot:
             self._restore(rows[0], snapshot)
@@ -107,7 +148,7 @@ class Manager:
             steps = tuple(s for s in steps if s != "snapshot")
         run_id = self._launch(rows, lambda settings, workspace: Engine.start(
             settings, workspace.hosts, steps=steps, run_step=self.run_step), own=limits)
-        self.active[run_id].until = until
+        self._prepare(run_id, until)
         if not snapshot:
             for row in rows:     # what it was waiting for is being done
                 if row["waiting"] and kind in ("update", json.loads(row["waiting"])["kind"]):
@@ -119,6 +160,21 @@ class Manager:
                        hosts=json.dumps({r["name"]: r["id"] for r in rows}), snapshot_id=snapshot and snapshot["id"])
         self.db.audit(user, kind, f"{run_id}: {', '.join(r['name'] for r in rows)}")
         return run_id
+
+    def _prepare(self, run_id, until=None):
+        engine, ids = self.active[run_id], None
+        engine.until = until
+        engine.elsewhere = functools.partial(self._elsewhere, engine)
+
+        def on_search(host, packages, changes):
+            nonlocal ids
+            ids = ids or json.loads(self.db.one("SELECT hosts FROM runs WHERE id = ?", run_id)["hosts"])
+            before = host.steps.get("check_before")
+            system = before and before.data.get("system") or \
+                json.loads((self.db.one("SELECT os FROM hosts WHERE id = ?", ids[host.name]) or {"os": "{}"})["os"])
+            self.advisories.save(system.get("name", ""), packages, changes)
+        if self.advisories:
+            engine.on_search = on_search
 
     def folder(self, repository):
         return self.data_dir / "repositories" / repository["folder"]
@@ -182,8 +238,12 @@ class Manager:
             if not snapshot:
                 raise UserError("The snapshot no longer exists.")
             self._restore(rows[0], snapshot)
+        needed = self.needed()
+        for row in rows:
+            row["needs"] = needed.get(self.db.one("SELECT name FROM hosts WHERE id = ?", row["id"])["name"], ())
         self._launch(rows, lambda settings, workspace: Engine.retry(
             settings, workspace.hosts, run, names, run_step=self.run_step))
+        self._prepare(run_id)
         self.db.update("runs", run_id, status="running", finished=None)
         self.db.audit(user, "retry", f"{run_id}: {', '.join(names)}")
 
@@ -366,6 +426,10 @@ class Manager:
             elif row["name"] not in self.busy_hosts() and await asyncio.to_thread(answers, row["address"], row["port"], 2):
                 groups.setdefault((left["kind"], left["user"], left["until"]), []).append(row["id"])
         for (kind, user, until), ids in groups.items():
+            if kind == "update":    # the others, when their hours come
+                ids = self.allowed(ids, time.time())
+                if not ids:
+                    continue
             try:
                 self.start(kind, ids, user, until=until)
             except UserError as error:
@@ -386,7 +450,7 @@ class Manager:
         self.db.run("INSERT OR REPLACE INTO history (host_id, run_id, time, kind, status, message, packages, seconds)"
                     " SELECT id, ?, ?, ?, ?, ?, ?, ? FROM hosts WHERE id = ?",
                     run_id, max([s.started for s in steps.values()] or [0]) or time.time(), saved["kind"], host.status, host.message,
-                    json.dumps(steps["search"].data.get("packages", []) if done else []), sum(s.seconds or 0 for s in steps.values()),
+                    json.dumps(steps["search"].data.get("packages", []) if done and "search" in steps else []), sum(s.seconds or 0 for s in steps.values()),
                     json.loads(saved["hosts"])[host.name])
 
     def fill_history(self, most=200):
@@ -421,18 +485,23 @@ class Manager:
         if not saved or host.status in ("skipped", "not_started"):
             return
         self._write_history(run_id, host, saved)
-        if "search" not in host.steps:
+        if "search" not in host.steps and REBOOT not in host.steps:
             return
         if host.status == "offline":
             self._leave_for_later(run_id, json.loads(saved["hosts"])[host.name], saved["kind"])
             return
         values = {"status": "failed" if host.status in ("failed", "reverted") else "ok", "message": host.message}
-        search, before = host.steps["search"], host.steps.get("check_before")
-        if before and before.data.get("system"):
-            values["os"] = json.dumps(before.data["system"])
+        search, before = host.steps.get("search"), host.steps.get("check_before")
+        values.update(seen(before.data) if before else {})
         # Each time, and not only after updating: someone may have rebooted it since.
         if before and "reboot_required" in before.data:
             values["reboot"] = int(bool(before.data["reboot_required"]))
+        if not search:
+            again = host.steps[REBOOT]
+            if again.status in ("ok", "changed"):
+                values["reboot"] = int(bool(again.data.get("reboot_required")))
+            self.db.update("hosts", json.loads(saved["hosts"])[host.name], **values)
+            return
         if search.status == "ok":
             values.update(checked=search.started, packages=json.dumps(search.data.get("packages", [])),
                           left_out=json.dumps(search.data.get("left_out", [])))
@@ -448,6 +517,8 @@ class Manager:
         if restart and restart.status in ("ok", "changed") and not undone:
             values["reboot"] = int(bool(restart.data.get("reboot_required")))
         self.db.update("hosts", json.loads(saved["hosts"])[host.name], **values)
+        if self.advisories:
+            self.advisories.rate(json.loads(saved["hosts"])[host.name])
 
     def _leave_for_later(self, run_id, host_id, kind):
         row, until = self.db.one("SELECT waiting FROM hosts WHERE id = ?", host_id), getattr(self.active.get(run_id), "until", None)

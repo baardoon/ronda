@@ -1,10 +1,12 @@
 <script>
-  import { api, app, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
+  import { api, app, confirmRun, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import History from '../lib/History.svelte';
   import System from '../lib/System.svelte';
-  import Packages from '../lib/Packages.svelte';
+  import Changes from '../lib/Changes.svelte';
+  import Health from '../lib/Health.svelte';
+  import { serious, weight, worst } from '../lib/risk.js';
   import Rollback from '../lib/Rollback.svelte';
   import { list, none, order } from '../lib/hostlist.svelte.js';
   import { names, systemOf } from '../lib/systems.js';
@@ -17,7 +19,7 @@
 
   const hosts = $derived(app.hosts ?? []);
   const filters = { all: () => true, with_updates: (h) => h.packages?.length, with_failure: (h) => h.status === 'failed',
-    up_to_date: (h) => h.status === 'ok' && h.packages && !h.packages.length, s_offline: (h) => h.status === 'offline', to_reboot: (h) => h.reboot };
+    up_to_date: (h) => h.status === 'ok' && h.packages && !h.packages.length, s_offline: (h) => h.status === 'offline', to_reboot: (h) => h.reboot, urgent: (h) => serious(h.risk), attention: (h) => h.health.length };
   const age = (h) => Date.now() / 1000 - h.updated;
   const ages = { recently: (h) => h.updated && age(h) < 7 * 86400, long_ago: (h) => h.updated && age(h) > 30 * 86400, never_updated: (h) => !h.updated };
   const kinds = $derived([...new Set(hosts.map(systemOf))].map((id) => [id, names[id] ?? app.platforms.find((x) => x.id === id)?.name ?? hosts.find((h) => systemOf(h) === id).os.name ?? id]).sort((a, b) => a[1].localeCompare(b[1])));
@@ -27,7 +29,7 @@
     && (!list.system || systemOf(h) === list.system) && (!list.tag || h.tags.includes(list.tag)) && (!list.updated || ages[list.updated](h))));
   const filtered = $derived(!!(list.text || list.system || list.tag || list.updated));
   const ranks = ['failed', 'running', 'offline', 'waiting', 'unknown', 'ok'];
-  const value = { name: () => 0, status: (h) => ranks.indexOf(status(h)), pending: (h) => h.packages?.length ?? null, checked: (h) => h.checked, updated: (h) => h.updated };
+  const value = { name: () => 0, status: (h) => ranks.indexOf(status(h)), pending: (h) => h.packages?.length ?? null, risk: (h) => weight(h.risk), checked: (h) => h.checked, updated: (h) => h.updated };
   // What is not known goes last in both directions.
   const compare = (a, b) => { const [x, y] = [a, b].map(value[list.sort]); return (x == null) - (y == null) || (list.down ? y - x : x - y) || (list.sort === 'name' && list.down ? -1 : 1) * a.name.localeCompare(b.name, undefined, { numeric: true }); };
   const shown = $derived(within.filter(filters[list.state]).sort(compare));
@@ -47,6 +49,7 @@
   const status = (h) => (h.busy ? 'running' : h.status === 'failed' || h.status === 'offline' ? h.status : h.packages?.length ? 'waiting' : h.status);
   const label = (h) => h.busy ? t('s_running') : h.status === 'failed' ? t('s_failed') : h.status === 'offline' ? t(h.waiting ? 'off_waiting' : 's_offline') : h.packages == null ? t(h.status === 'ok' ? 's_ok' : 'unknown')
     : h.packages.length ? t('with_updates') : t('up_to_date');
+  const needs = (h) => hosts.filter((x) => h.depends.includes(x.id)).map((x) => x.name);
   const security = (h) => h.packages?.filter((p) => p.security).length;
   async function act(action) { error = ''; try { await action(); } catch (e) { error = e.text; } }
   const toggle = (id) => (marked = marked.includes(id) ? marked.filter((x) => x !== id) : [...marked, id]);
@@ -60,11 +63,12 @@
 <div class="bar">
   <p><span>{t('hosts')}</span></p>
   <button class="btn find" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
+  <a class="btn" href="#/hosts/import">{t('import')}</a>
   <a class="btn" href="#/hosts/new">{t('add_host')}</a>
 </div>
 {#if !app.hosts}<p class="none">{t('loading')}</p>
 {:else if !hosts.length}
-  <div class="page"><div class="form"><p class="mid">{t('no_hosts')}</p><div class="buttons"><a class="btn main" href="#/hosts/new">{t('add_host')}</a></div></div></div>
+  <div class="page"><div class="form"><p class="mid">{t('no_hosts')}</p><div class="buttons"><a class="btn main" href="#/hosts/new">{t('add_host')}</a><a class="btn" href="#/hosts/import">{t('import_hosts')}</a></div></div></div>
 {:else}
   <div class="head">
     <div class="tools">
@@ -74,7 +78,7 @@
         {/each}
       </div>
       <div class="buttons">
-        {#if chosen.length}<span class="mid">{t('selected_n', chosen.length)}</span><button class="btn" onclick={() => { tag = ''; removing = false; tagging = true; }}>{t('tags')}</button>{/if}
+        {#if chosen.length}<span class="mid">{t('selected_n', chosen.length)}</span><button class="btn" disabled={!chosen.some(updatable)} onclick={() => confirmRun('reboot', chosen.filter(updatable))}>{t('reboot')}</button><button class="btn" onclick={() => { tag = ''; removing = false; tagging = true; }}>{t('tags')}</button>{/if}
         <button class="btn" disabled={!targets.length} onclick={() => act(() => start('search', targets.map((h) => h.id)))}>{t('search_updates')}</button>
         <button class="btn" disabled={!updates.length} onclick={() => (asking = updates)}>{t('update')}</button>
       </div>
@@ -109,6 +113,7 @@
             <a href="#/hosts/{h.id}"><System host={h} /><span class="name">{h.name}</span>{#each h.tags as tag}<span class="low tag">{tag}</span>{/each}</a>
             <span class="state {status(h)}"><Icon status={status(h)} />{label(h)}</span>
             <span>{#if h.packages?.length}{h.packages.length}{#if security(h)}<span class="low">, {t('security_n', security(h))}</span>{/if}{:else}<span class="low none-yet">—</span>{/if}</span>
+            <span class="risk" class:error={serious(h.risk)}>{#if worst(h.risk)}{t('risk_' + worst(h.risk), h.risk[worst(h.risk)])}{:else}<span class="low none-yet">—</span>{/if}</span>
             <span class="low extra">{when(h.checked)}</span><span class="low extra">{when(h.updated)}</span>
           </div>
         {/each}
@@ -125,11 +130,14 @@
           {#if testing === host.id}<p>{t('testing')}</p>
           {:else if host.message}<p class:error={host.status === 'failed'}>{tr(host.message)}</p>{/if}
           {#if host.waiting}<p>{t('waiting_' + host.waiting.kind)}{#if host.waiting.until} {t('waiting_until', when(host.waiting.until))}{/if} <button class="link" onclick={() => act(async () => { await api('DELETE', `/hosts/${host.id}/waiting`); await refresh(); })}>{t('cancel_it')}</button></p>{/if}
-          {#if host.reboot}<p>{t('reboot_needed')}</p>{/if}
+          {#if host.reboot}<p>{t('reboot_needed')} {#if updatable(host)}<button class="link" onclick={() => confirmRun('reboot', [host])}>{t('reboot')}</button>{/if}</p>{/if}
+          {#if serious(host.risk)}<p class="error">{[host.risk.exploited && t('risk_exploited', host.risk.exploited), host.risk.critical && t('risk_critical', host.risk.critical)].filter(Boolean).join(', ')}</p>{/if}
+          {#if needs(host).length}<p>{t('depends_on', needs(host).join(', '))}</p>{/if}
           <div class="act">
             {#if free(host)}
               {#if host.packages?.length && updatable(host)}<button class="btn" onclick={() => (asking = [host])}>{t('update')}</button>{/if}
               <button class="btn" onclick={() => act(() => start('search', [host.id]))}>{t('search_updates')}</button>
+              {#if updatable(host)}<button class="btn" onclick={() => confirmRun('reboot', [host])}>{t('reboot')}</button>{/if}
             {/if}
             <button class="btn" disabled={host.busy || testing} onclick={() => test(host)}>{t('test')}</button>
             <a class="btn" href="#/hosts/{host.id}/edit">{t('edit')}</a>
@@ -142,9 +150,10 @@
               <button class="btn" disabled={!updatable(host)} onclick={() => (returning = s)}>{t('go_back')}</button>
               <button class="btn" disabled={host.busy} onclick={() => (dropping = s)}>{t('delete')}</button></div>
           {/each}
-          {#if host.packages?.length}<p class="sub">{t('packages_n', host.packages.length)}</p><Packages packages={host.packages} />
+          {#if host.packages?.length}<p class="sub">{t('packages_n', host.packages.length)}</p>{#key host.id}<Changes {host} />{/key}
           {:else}<p class="sub">{host.packages ? t('nothing_pending') : t('not_searched')}</p>{/if}
           {#if host.left_out.length}<p class="sub">{t('left_out', host.left_out.join(', '))}</p>{/if}
+          <Health {host} />
           {#key host.id}<History {host} />{/key}
         </div>
       </section>
@@ -183,12 +192,13 @@
   .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-bottom:10px}.filters select{width:auto;height:28px;max-width:220px}.filters input{width:240px;height:28px}
   .cols button{display:inline-flex;align-items:center;gap:5px}.cols button:hover,.cols [aria-sort] button{color:var(--ink)}
   :global(.touch) .filters :is(select,input){height:42px}:global(.phone) .filters input{flex:1 1 55%;width:auto}:global(.phone) .filters select{flex:1 1 40%;max-width:none}:global(.phone) .filters{padding-inline-end:12px}
-  .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(156px,1fr) minmax(100px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
+  .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(156px,1fr) minmax(90px,.9fr) minmax(80px,.8fr) minmax(0,.7fr) minmax(0,.7fr)}
   .row>span:first-child{text-overflow:clip;padding:0}
   .tag{margin-inline-start:8px}.name{margin-inline-start:9px;overflow:hidden;text-overflow:ellipsis}.os{display:flex;align-items:center;gap:7px}
   .row a{align-self:stretch;display:flex;align-items:center}
-  :global(.touch) .row{grid-template-columns:44px minmax(110px,1.6fr) minmax(170px,1fr) minmax(90px,1fr) minmax(0,.8fr)}
-  :global(.touch) .row>span:last-child{display:none}
+  .work:not(.wide) .extra{display:none}.work:not(.wide) .row{grid-template-columns:28px minmax(110px,1.5fr) minmax(150px,1fr) minmax(90px,.9fr) minmax(110px,.9fr)}
+  :global(.touch) .row{grid-template-columns:44px minmax(110px,1.6fr) minmax(170px,1fr) minmax(90px,1fr) minmax(90px,.8fr)}
+  :global(.touch) .row>.extra{display:none}
   :global(.touch) .row>span:first-child{display:grid;align-items:center}
   :global(.touch) .row a{font-weight:500}
   :global(.phone) .tools{display:block;padding:0 0 0 8px}
@@ -197,6 +207,7 @@
   :global(.phone) .row.host{grid-template-columns:44px minmax(0,1fr) auto;padding-block:8px;gap:0 2px}
   :global(.phone) .host>span:first-child{grid-row:1/span 2;align-self:center}
   :global(.phone) .host a{grid-column:2/-1;font-size:16px;min-height:28px}
+  :global(.phone) .host .risk{grid-column:2/-1}:global(.phone) .host .risk:has(.none-yet){display:none}
   :global(.phone) .host .state{grid-column:2;color:var(--mid)}
   :global(.phone) .extra,:global(.phone) .none-yet{display:none}
 </style>
