@@ -25,7 +25,7 @@
   const took = (h) => run.steps.reduce((n, s) => n + (h.steps[s].seconds || 0), 0);
   const slowest = $derived(hosts.length > 1 ? hosts.toSorted((a, b) => took(b) - took(a))[0] : null);
 
-  const reboot = $derived(hosts.filter((h) => h.steps.restart?.data.reboot_required));
+  const reboot = $derived(hosts.filter((h) => (h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required)));
   const services = $derived(hosts.filter((h) => h.steps.restart?.data.not_restarted?.length));
 
   // What was installed; in a search, what is waiting.

@@ -21,3 +21,6 @@ export const names = {
   linux: 'Linux', debian: 'Debian', ubuntu: 'Ubuntu', fedora: 'Fedora', rocky: 'Rocky Linux', almalinux: 'AlmaLinux', redhat: 'Red Hat', centos: 'CentOS',
   alpine: 'Alpine', 'linux mint': 'Linux Mint', kali: 'Kali', windows: 'Windows', 'windows-server': 'Windows Server',
 };
+
+// What it is drawn as: chosen by hand, found, or at least its family.
+export const systemOf = (host) => host.icon || host.os?.id || (host.system === 'windows' ? 'windows-server' : 'linux');

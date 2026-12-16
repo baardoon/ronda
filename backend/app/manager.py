@@ -430,6 +430,9 @@ class Manager:
         search, before = host.steps["search"], host.steps.get("check_before")
         if before and before.data.get("system"):
             values["os"] = json.dumps(before.data["system"])
+        # Each time, and not only after updating: someone may have rebooted it since.
+        if before and "reboot_required" in before.data:
+            values["reboot"] = int(bool(before.data["reboot_required"]))
         if search.status == "ok":
             values.update(checked=search.started, packages=json.dumps(search.data.get("packages", [])),
                           left_out=json.dumps(search.data.get("left_out", [])))

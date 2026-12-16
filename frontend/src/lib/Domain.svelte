@@ -78,7 +78,7 @@
       <Copy {text} />
       {#if kind === 'traefik'}<p class="hint">{t('traefik_hint')}</p>{/if}
     {/if}
-    <p>{t('then_open')} <a href="https://{data.domain}/#/settings">https://{data.domain}</a></p>
+    <p>{t('then_open')} <a href="https://{data.domain}/#/settings/system">https://{data.domain}</a></p>
   {/if}
 {/if}
 

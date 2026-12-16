@@ -1,6 +1,7 @@
 """New versions of this application. Here it only asks: what replaces the container runs
 outside (see `updater`), because a container with access to Docker would own the machine."""
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -17,6 +18,7 @@ VERSION = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 DAY = 86400
 ALIVE = 90      # seconds since the updater was last seen
 PATIENCE = 2 * 3600
+CHANGING = 30 * 60   # seconds the updater has to say how it went
 DEFAULTS = {"check": True, "auto": False, "time": "05:00", "timezone": "UTC", "next": 0}
 REASONS = {
     "download": "The new version could not be downloaded. Nothing was changed.",
@@ -62,6 +64,10 @@ class Releases:
         self.folder = manager.data_dir / "update"
         self.folder.mkdir(mode=0o700, exist_ok=True)
         self.wanted = self.folder / "wanted"
+        # Asked for again while it was already changing: there is nothing left to do.
+        with contextlib.suppress(OSError):
+            if numbers(self.wanted.read_text()[:32].strip()) <= numbers(self.current):
+                self.wanted.unlink()
 
     def _read(self, name, default):
         row = self.db.one("SELECT value FROM settings WHERE name = ?", name)
@@ -75,12 +81,18 @@ class Releases:
         return self._read("updates", DEFAULTS)
 
     def found(self):
-        return self._read("release", {"latest": "", "checked": 0, "error": "", "told": "", "last": None})
+        return self._read("release", {"latest": "", "checked": 0, "error": "", "told": "", "last": None, "asked": None})
 
     def newer(self):
         """The version to go to, or nothing."""
         there = self.found()["latest"]
         return there if numbers(there) > numbers(self.current) else ""
+
+    def changing(self):
+        """Asked for, and not known yet how it went. The updater deletes what it reads before starting."""
+        asked = self.found()["asked"]
+        return self.wanted.exists() or bool(
+            asked and numbers(asked["version"]) > numbers(self.current) and 0 <= time.time() - asked["time"] < CHANGING)
 
     def updater(self):
         try:
@@ -90,8 +102,11 @@ class Releases:
 
     def status(self):
         options, found = self.options(), self.found()
+        last = found["last"]
+        if last and not last["ok"] and numbers(last["version"]) <= numbers(self.current):
+            last = None     # it is here in the end
         return {"current": self.current, "newer": self.newer(), "url": self.url, "checked": found["checked"],
-                "error": found["error"], "last": found["last"], "updater": self.updater(), "requested": self.wanted.exists(),
+                "error": found["error"], "last": last, "updater": self.updater(), "requested": self.changing(),
                 **{k: options[k] for k in ("check", "auto", "time", "timezone")}}
 
     def configure(self, check, auto, at, timezone):
@@ -123,7 +138,10 @@ class Releases:
             raise UserError("The updater is not running on the server.")
         if self.manager.active or self.manager.working:
             raise UserError("There are hosts in progress. Wait until they finish.")
+        if self.changing():
+            return
         self.wanted.write_text(there + "\n")
+        self._write("release", {**self.found(), "asked": {"version": there, "time": time.time()}})
         self.db.audit(user, "app_update", there)
 
     def result(self):
@@ -137,6 +155,9 @@ class Releases:
         if len(words) < 2 or not VERSION.match(words[1]):
             return
         ok, found = words[0] == "ok", self.found()
+        if not ok and numbers(words[1]) <= numbers(self.current):
+            return      # asked for twice: it was already done
+        found["asked"] = None
         reason = "" if ok else REASONS.get(words[2] if len(words) > 2 else "", REASONS["start"])
         found["last"] = {"ok": ok, "version": words[1], "reason": reason, "time": time.time()}
         self._write("release", found)
@@ -148,7 +169,7 @@ class Releases:
         options, found = self.options(), self.found()
         if options["check"] and not 0 <= now - found["checked"] < DAY:
             await self.look()
-        if not options["auto"] or now < options["next"] or self.wanted.exists():
+        if not options["auto"] or now < options["next"] or self.changing():
             return
         failed = found["last"] and not found["last"]["ok"] and found["last"]["version"]
         late = now - options["next"] > max(GRACE, PATIENCE)

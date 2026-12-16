@@ -1,5 +1,15 @@
 # Changes
 
+## 0.7.5
+
+- **Settings** in tabs: general, notifications, account and security, system and activity.
+- **Hosts** can be found by name, address, system or tag, filtered by state, system, tag and last update, and
+  ordered by any column.
+- "It must be rebooted" goes away once the host is rebooted: it is looked at in every search, and not only
+  after updating packages. In a container, a kernel installed inside no longer asks for it.
+- Asking twice for a new version of the application no longer leaves a failure that did not happen:
+  "The updater did not accept that version", with the new version already running.
+
 ## 0.7.4
 
 - **Summary** when a run ends: how it went, why something failed, what is left to do, and what changed,

@@ -65,8 +65,21 @@ def openrc_service(pid, daemons):
     return None
 
 
+def in_container():
+    """It uses the kernel of its host: one installed inside changes nothing."""
+    if os.path.exists("/run/systemd/container") or os.path.exists("/run/.containerenv"):
+        return True
+    try:
+        with open("/proc/1/environ", "rb") as f:
+            return any(v.startswith(b"container=") for v in f.read().split(b"\0"))
+    except OSError:
+        return False
+
+
 def new_kernel():
     """A kernel installed after the system started. Not every distribution leaves a note."""
+    if in_container():
+        return False
     with open("/proc/stat") as f:
         started = next(int(line.split()[1]) for line in f if line.startswith("btime "))
     return any(os.stat(path).st_ctime > started for path in glob.glob("/boot/vmlinuz-*"))
@@ -74,9 +87,13 @@ def new_kernel():
 
 def main():
     module = AnsibleModule(
-        argument_spec={"exclude": {"type": "list", "elements": "str", "default": []}},
+        argument_spec={"exclude": {"type": "list", "elements": "str", "default": []},
+                       "only_reboot": {"type": "bool", "default": False}},
         supports_check_mode=True,
     )
+    reboot = os.path.exists("/run/reboot-required") or new_kernel()
+    if module.params["only_reboot"]:
+        module.exit_json(changed=False, reboot_required=reboot)
     stale, openrc = set(), not shutil.which("systemctl")
     daemons = openrc_daemons() if openrc else {}
     for pid in filter(str.isdigit, os.listdir("/proc")):
@@ -99,7 +116,7 @@ def main():
         services=sorted(stale - excluded),
         manager="openrc" if openrc else "systemd",
         excluded=sorted(excluded),
-        reboot_required=os.path.exists("/run/reboot-required") or new_kernel(),
+        reboot_required=reboot,
     )
 
 

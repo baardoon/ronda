@@ -26,12 +26,12 @@
   const updated = $derived(data?.checked && !data.newer && !data.error);
   // While it changes, the application stops answering for a moment. That is not an error.
   $effect(() => {
-    if (!since) return;
+    if (!since && !data?.requested) return;
     const timer = setInterval(async () => {
       try {
         const now = await api('GET', '/updates');
         if (now.current !== data.current) location.reload();
-        else if (now.last && now.last.time * 1000 > since) { data = now; since = 0; }
+        else if (now.last && now.last.time * 1000 > since || !since && !now.requested) { data = now; since = 0; }
       } catch { /* not back yet */ }
     }, 3000);
     return () => clearInterval(timer);

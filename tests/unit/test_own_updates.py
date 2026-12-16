@@ -69,6 +69,34 @@ def test_on_its_own_at_its_time_and_not_twice_after_failing(app, client):  # noq
     assert app.told[-1][0] == "update_failed" and not (app.folder / "result").exists()
 
 
+def test_asked_for_twice(app, client):  # noqa: F811
+    client.post("/api/updates/check")
+    client.post("/api/updates/start")
+    app.wanted.unlink()                      # the updater has read it, and it is downloading
+    assert client.get("/api/updates").json()["requested"]
+    client.post("/api/updates/start")
+    assert not app.wanted.exists()
+    (app.folder / "result").write_text("failed 1.3.0 download\n")
+    client.portal.call(app.result)
+    now = client.get("/api/updates").json()
+    assert not now["requested"] and "downloaded" in now["last"]["reason"]
+    client.post("/api/updates/start")        # and it can be tried again
+    assert app.wanted.exists()
+    # Already in the new version: neither what was left asked for nor its answer mean anything.
+    told = len(app.told)
+    app.current = "1.3.0"
+    (app.folder / "result").write_text("failed 1.3.0 version\n")
+    client.portal.call(app.result)
+    assert client.get("/api/updates").json()["last"] is None and len(app.told) == told
+
+
+@pytest.mark.parametrize("wanted, stays", [("0.0.1", False), ("9999.0.0", True)])
+def test_what_was_left_asked_for(app, wanted, stays):
+    app.wanted.write_text(wanted + "\n")
+    releases.Releases(app.db, app.manager, app.notifier, "ronda")
+    assert app.wanted.exists() is stays
+
+
 @pytest.mark.parametrize("text", ["", "ok", "ok ../../etc", "ok 1.2.3; rm"])
 def test_a_strange_result(app, client, text):  # noqa: F811
     (app.folder / "result").write_text(text)

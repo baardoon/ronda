@@ -20,6 +20,16 @@
           {{ product.name ~ ' ' ~ versions[product.package] if product
              else ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version }}
 
+- name: Look whether a reboot is pending
+  stale_services:
+    only_reboot: true
+  register: update_waiting_reboot
+
+- name: Report whether a reboot is pending
+  ansible.builtin.set_stats:
+    data:
+      reboot_required: "{{ update_waiting_reboot.reboot_required }}"
+
 - name: Check that the system is supported
   ansible.builtin.assert:
     that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5', 'apk'] and ansible_facts.service_mgr in ['systemd', 'openrc']

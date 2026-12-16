@@ -164,7 +164,7 @@ class Notifier:
         def build(language):
             return "problems" if reason else "changes", self.payload(
                 what, f"{self.project}: {TEXTS[language][what].format(number)}", translate(reason, language) if reason else "",
-                tone="bad" if reason else "news", page="/settings", version=number)
+                tone="bad" if reason else "news", page="/settings/system", version=number)
         self._queue(build)
 
     def language(self):
@@ -201,6 +201,6 @@ class Notifier:
         self.db.update("channels", channel["id"], error=error, sent=time.time())
 
     async def test(self, channel):
-        payload = self.payload("test", TEXTS[self.language()]["test"], channel["name"], tone="good", page="/settings")
+        payload = self.payload("test", TEXTS[self.language()]["test"], channel["name"], tone="good", page="/settings/notices")
         await self._send(channel, payload)
         self.db.update("channels", channel["id"], error="", sent=time.time())

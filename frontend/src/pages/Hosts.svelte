@@ -6,16 +6,32 @@
   import System from '../lib/System.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
+  import { list, none, order } from '../lib/hostlist.svelte.js';
+  import { names, systemOf } from '../lib/systems.js';
   let { selected, onfind } = $props();
-  let filter = $state('all'), marked = $state([]), asking = $state(null), deleting = $state(false), returning = $state(null), dropping = $state(null), policies = $state([]);
+  let marked = $state([]), asking = $state(null), deleting = $state(false), returning = $state(null), dropping = $state(null), policies = $state([]);
   api('GET', '/policies').then((p) => (policies = p), () => {});
   let tagging = $state(false), tag = $state(''), removing = $state(false);
   const known = $derived([...new Set((removing ? chosen : hosts).flatMap((h) => h.tags))].sort());
   let error = $state(''), testing = $state(null);
 
   const hosts = $derived(app.hosts ?? []);
-  const filters = { all: () => true, with_updates: (h) => h.packages?.length, with_failure: (h) => h.status === 'failed' };
-  const shown = $derived(hosts.filter(filters[filter]));
+  const filters = { all: () => true, with_updates: (h) => h.packages?.length, with_failure: (h) => h.status === 'failed',
+    up_to_date: (h) => h.status === 'ok' && h.packages && !h.packages.length, s_offline: (h) => h.status === 'offline', to_reboot: (h) => h.reboot };
+  const age = (h) => Date.now() / 1000 - h.updated;
+  const ages = { recently: (h) => h.updated && age(h) < 7 * 86400, long_ago: (h) => h.updated && age(h) > 30 * 86400, never_updated: (h) => !h.updated };
+  const kinds = $derived([...new Set(hosts.map(systemOf))].map((id) => [id, names[id] ?? app.platforms.find((x) => x.id === id)?.name ?? hosts.find((h) => systemOf(h) === id).os.name ?? id]).sort((a, b) => a[1].localeCompare(b[1])));
+  const tags = $derived([...new Set(hosts.flatMap((h) => h.tags))].sort());
+  const words = $derived(list.text.toLowerCase().split(/\s+/).filter(Boolean));
+  const within = $derived(hosts.filter((h) => words.every((w) => [h.name, h.address, h.os.name ?? '', ...h.tags].some((x) => x.toLowerCase().includes(w)))
+    && (!list.system || systemOf(h) === list.system) && (!list.tag || h.tags.includes(list.tag)) && (!list.updated || ages[list.updated](h))));
+  const filtered = $derived(!!(list.text || list.system || list.tag || list.updated));
+  const ranks = ['failed', 'running', 'offline', 'waiting', 'unknown', 'ok'];
+  const value = { name: () => 0, status: (h) => ranks.indexOf(status(h)), pending: (h) => h.packages?.length ?? null, checked: (h) => h.checked, updated: (h) => h.updated };
+  // What is not known goes last in both directions.
+  const compare = (a, b) => { const [x, y] = [a, b].map(value[list.sort]); return (x == null) - (y == null) || (list.down ? y - x : x - y) || (list.sort === 'name' && list.down ? -1 : 1) * a.name.localeCompare(b.name, undefined, { numeric: true }); };
+  const shown = $derived(within.filter(filters[list.state]).sort(compare));
+  let more = $state(false);      // on a phone they are hidden until asked for
   const host = $derived(hosts.find((h) => h.id === selected));
   const free = (h) => !h.busy;
   const updatable = (h) => !h.is_self && !h.busy;   // the one running this is only looked at
@@ -53,8 +69,8 @@
   <div class="head">
     <div class="tools">
       <div class="tabs">
-        {#each Object.keys(filters) as key}
-          <button aria-pressed={filter === key} onclick={() => (filter = key)}>{t(key)}<span>{hosts.filter(filters[key]).length}</span></button>
+        {#each Object.keys(filters) as key}{@const n = within.filter(filters[key]).length}
+          {#if n || list.state === key || ['all', 'with_updates', 'with_failure'].includes(key)}<button aria-pressed={list.state === key} onclick={() => (list.state = key)}>{t(key)}<span>{n}</span></button>{/if}
         {/each}
       </div>
       <div class="buttons">
@@ -63,6 +79,18 @@
         <button class="btn" disabled={!updates.length} onclick={() => (asking = updates)}>{t('update')}</button>
       </div>
     </div>
+    <div class="filters">
+      <input type="search" bind:value={list.text} placeholder={t('filter_hosts')} aria-label={t('filter_hosts')} autocomplete="off" spellcheck="false">
+      {#if app.phone}<button class="btn" aria-expanded={more} onclick={() => (more = !more)}>{t('filters')}</button>{/if}
+      {#if !app.phone || more}
+        {#if kinds.length > 1 || list.system}<select bind:value={list.system} aria-label={t('system')}><option value="">{t('any_system')}</option>{#each kinds as [id, name]}<option value={id}>{name}</option>{/each}</select>{/if}
+        {#if tags.length || list.tag}<select bind:value={list.tag} aria-label={t('tag')}><option value="">{t('any_tag')}</option>{#each tags as x}<option>{x}</option>{/each}</select>{/if}
+        <select bind:value={list.updated} aria-label={t('updated')}><option value="">{t('any_time')}</option>{#each Object.keys(ages) as x}<option value={x}>{t(x)}</option>{/each}</select>
+        {#if app.phone}<select value={list.sort} onchange={(e) => order(e.target.value)} aria-label={t('order_by')}>{#each Object.keys(value) as x}<option value={x}>{t('order_by')}: {t(x).toLowerCase()}</option>{/each}</select>
+          <button class="btn" onclick={() => order(list.sort)}>{t(list.down ? 'downwards' : 'upwards')}</button>{/if}
+      {/if}
+      {#if filtered}<button class="link mid" onclick={() => Object.assign(list, none, { state: list.state })}>{t('clear_filters')}</button>{/if}
+    </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </div>
   <div class="work" class:wide={!host}>
@@ -70,7 +98,7 @@
       <div class="row cols">
         <span><input type="checkbox" aria-label={t('select_all')} checked={shown.length > 0 && shown.every((h) => marked.includes(h.id))}
           onchange={(e) => (marked = e.target.checked ? shown.map((h) => h.id) : [])}></span>
-        <span>{t('name')}</span><span>{t('status')}</span><span>{t('pending')}</span><span class="extra">{t('checked')}</span><span class="extra">{t('updated')}</span>
+        {#each Object.keys(value) as by}<span class:extra={by === 'checked' || by === 'updated'} aria-sort={list.sort === by ? (list.down ? 'descending' : 'ascending') : undefined} role="columnheader"><button onclick={() => order(by)}>{t(by)}{#if list.sort === by}<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d={list.down ? 'M1.500 3 4.500 6 7.500 3' : 'M1.500 6 4.500 3 7.500 6'} /></svg>{/if}</button></span>{/each}
       </div>
       {#each [false, true] as critical}
         {@const group = shown.filter((h) => h.critical === critical)}
@@ -85,7 +113,7 @@
           </div>
         {/each}
       {/each}
-      {#if !shown.length}<p class="none">{t('none_match')}</p>{/if}
+      {#if !shown.length}<p class="none">{t(filtered ? 'none_filtered' : 'none_match')}</p>{/if}
     </div>
     {#if host}
       <section class="det" aria-label={host.name}>
@@ -152,6 +180,9 @@
   .head{padding-top:10px}
   .tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;align-items:flex-start;padding-inline-start:8px}
   .tools .buttons{padding-bottom:8px}
+  .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-bottom:10px}.filters select{width:auto;height:28px;max-width:220px}.filters input{width:240px;height:28px}
+  .cols button{display:inline-flex;align-items:center;gap:5px}.cols button:hover,.cols [aria-sort] button{color:var(--ink)}
+  :global(.touch) .filters :is(select,input){height:42px}:global(.phone) .filters input{flex:1 1 55%;width:auto}:global(.phone) .filters select{flex:1 1 40%;max-width:none}:global(.phone) .filters{padding-inline-end:12px}
   .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(156px,1fr) minmax(100px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
   .row>span:first-child{text-overflow:clip;padding:0}
   .tag{margin-inline-start:8px}.name{margin-inline-start:9px;overflow:hidden;text-overflow:ellipsis}.os{display:flex;align-items:center;gap:7px}

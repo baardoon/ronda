@@ -37,14 +37,14 @@ file called `.env` next to it, and run `docker compose up -d`.
 ## 2. Give it a name with HTTPS
 
 1. Make the name point to your reverse proxy.
-2. In **Settings, Domain**, write it and choose your proxy: Nginx Proxy Manager, Traefik, Caddy or
+2. In **Settings, System**, write it and choose your proxy: Nginx Proxy Manager, Traefik, Caddy or
    nginx. It shows what to put there.
 3. Come in by the new name and press **Trust this proxy**. That is all: no files to edit.
 
 Another proxy works too if it keeps the `Host` header and sends `X-Forwarded-For` and
 `X-Forwarded-Proto`. Do not expose it to the Internet: use a VPN.
 
-Then turn on the **second factor** in **Settings**, and keep the recovery codes away from
+Then turn on the **second factor** in **Settings, Account and security**, and keep the recovery codes away from
 the phone.
 
 With the name and HTTPS you can also add **passkeys** there: you sign in with the fingerprint, face or
@@ -76,7 +76,7 @@ An update cannot be undone without one of these:
 
 ## Update it
 
-**Settings** says when there is a new version. With the updater, press **Update**, or turn on
+**Settings, System** says when there is a new version. With the updater, press **Update**, or turn on
 **Update on its own** and choose the time. Either way:
 
 1. It waits until no host is in progress, and downloads the new version.
@@ -93,7 +93,7 @@ first: an older version cannot read a newer database.
 
 ## Back it up and restore it
 
-From the web: **Settings, Copy of this application** downloads one encrypted file with the hosts, SSH keys,
+From the web: **Settings, System** downloads one encrypted file with the hosts, SSH keys,
 policies, schedules, settings and users. To restore it, install the application again and, on the first screen,
 choose **I have a copy**. Stop the previous installation first: both would run the same schedules.
 The output of past runs is not included.

@@ -218,3 +218,11 @@ Installing:
 Transaction Summary
 """
     assert package_manager.Dnf.removals(four) == ["old-tool"]
+
+
+@pytest.mark.parametrize("container", [True, False])
+def test_a_new_kernel_means_nothing_in_a_container(monkeypatch, container):
+    monkeypatch.setattr(stale_services, "in_container", lambda: container)
+    monkeypatch.setattr(stale_services.glob, "glob", lambda pattern: [__file__])
+    monkeypatch.setattr(stale_services.os, "stat", lambda path: type("Stat", (), {"st_ctime": 1e12}))
+    assert stale_services.new_kernel() is not container

@@ -15,6 +15,7 @@
   ansible.builtin.set_stats:
     data:
       failed_units: []
+      reboot_required: "{{ update_windows_system.reboot_required }}"
       system:
         id: windows-server
         name: "{{ update_windows_system.system | regex_replace('^Microsoft ', '') }}"

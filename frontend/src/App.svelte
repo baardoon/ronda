@@ -81,7 +81,7 @@
       {:else if parts[0] === 'playbooks'}<Playbooks />
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />
-      {:else if parts[0] === 'settings'}<Settings />
+      {:else if parts[0] === 'settings'}<Settings tab={parts[1]} />
       {:else if parts[0] === 'more'}<More onfind={() => (palette = true)} onlogout={logout} />
       {:else if parts[1] === 'new'}<HostForm />
       {:else if parts[2] === 'edit'}{#key parts[1]}<HostForm id={+parts[1]} />{/key}

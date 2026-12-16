@@ -10,7 +10,7 @@
     ...(idle.length ? [[t('search_updates'), t('action'), () => start('search', idle)]] : []),
     [t('runs'), t('action'), () => go('/runs')], [t('keys'), t('action'), () => go('/keys')],
     [t('reports'), t('action'), () => go('/reports')], [t('snapshots'), t('action'), () => go('/snapshots')], [t('schedules'), t('action'), () => go('/schedules')], [t('playbooks'), t('action'), () => go('/playbooks')], [t('policies'), t('action'), () => go('/policies')], [t('integrations'), t('action'), () => go('/integrations')],
-    [t('settings'), t('action'), () => go('/settings')],
+    ...['general', 'notices', 'security', 'system', 'activity'].map((x) => [`${t('settings')}: ${t('set_' + x)}`, t('action'), () => go('/settings/' + x)]),
   ].filter((i) => i[0].toLowerCase().includes(query.trim().toLowerCase())));
 
   async function choose(item) {

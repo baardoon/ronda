@@ -1,8 +1,8 @@
 <script>
   import { app } from './app.svelte.js';
-  import { names, systems } from './systems.js';
+  import { names, systemOf, systems } from './systems.js';
   let { host, size = 16 } = $props();
-  const id = $derived(host.icon || host.os?.id || (host.system === 'windows' ? 'windows-server' : 'linux'));
+  const id = $derived(systemOf(host));
   const other = $derived(app.platforms.find((p) => p.id === id));
   const name = $derived(host.os?.name || other?.name || names[id] || 'Linux');
 </script>

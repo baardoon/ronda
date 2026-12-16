@@ -241,3 +241,22 @@ def test_behind_another_machine_it_cannot_be_known():
     hosts = parse_inventory(list(names), {n: {"ansible_host": "192.0.2.1", "update_often_off": True, "ansible_ssh_common_args": v}
                                           for n, v in names.items()})
     assert [h.often_off for h in hosts] == [True, False, False] and hosts[0].server == ("192.0.2.1", 22)
+
+
+def test_the_reboot_is_looked_at_each_time(web):
+    waiting = {"web1": True}
+
+    class Rebooted(FakeSteps):
+        def __call__(self, name, step, *rest, **more):
+            result = super().__call__(name, step, *rest, **more)
+            if step == "check_before":
+                result.data = {"reboot_required": waiting[name]}
+            return result
+    client = web(Rebooted(pending={"packages": [], "removals": []}))
+    sign_up(client)
+    number = add(client)
+    finish(client, start(client, "search", number))
+    assert named(client, "web1")["reboot"]
+    waiting["web1"] = False                  # someone rebooted it, and there is nothing to update
+    finish(client, start(client, "update", number))
+    assert not named(client, "web1")["reboot"]

@@ -43,7 +43,7 @@ service outside the container that [updates it from the web](docs/install.md#upd
 the end it shows the address and the code that creates your user: enter it and add a host. The page gives
 you the command that authorises its SSH key on the server.
 
-To give it a name with HTTPS, write it in **Settings, Domain**: it gives you what to put in
+To give it a name with HTTPS, write it in **Settings, System**: it gives you what to put in
 your reverse proxy. Do not expose it to the Internet: see [SECURITY.md](SECURITY.md).
 
 The [installation guide](docs/install.md) goes on from here: HTTPS, the first host,
