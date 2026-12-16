@@ -31,7 +31,7 @@ services:
   ubuntu-broken:
     <<: *host
     hostname: ubuntu-broken
-    build: {context: image, args: {BASE: "ubuntu:24.04", ACCESS: root}}
+    build: {context: image, args: {BASE: "ubuntu:24.04", ACCESS: root, EXTRA: python3-apt}}
     environment: {LAB_PUBLIC_KEY: "${LAB_PUBLIC_KEY}", LAB_BREAK_V2: "1"}
   fedora-root:
     <<: *host

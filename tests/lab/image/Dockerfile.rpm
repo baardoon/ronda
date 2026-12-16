@@ -9,7 +9,7 @@ RUN /src/build-rpm.sh /repo
 FROM ${BASE}
 ARG ACCESS=root
 RUN dnf -y -q install systemd openssh-server openssh-clients python3 dnf shadow-utils procps-ng util-linux \
-      $([ "$ACCESS" = sudo ] && echo sudo) \
+      $([ "$ACCESS" = sudo ] && echo sudo || echo python3-libdnf5) \
  && rm -f /etc/ssh/ssh_host_*
 COPY --from=packages /repo /srv/repo
 COPY setup.sh /tmp/setup.sh

@@ -1,11 +1,12 @@
 <script>
   import { can, api, app, go, refresh, t, when } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
+  import Recipe from '../lib/Recipe.svelte';
   const empty = { id: 0, name: '', url: '', branch: '', login: '', secret: '', vault: '', key_id: null, host_key: '', fingerprint: '' };
   let keys = $state([]);
   const ssh = $derived(form && /^(ssh:\/\/|[^/\s:]+@[^/\s:]+:)/.test(form.url.trim()));
   let saved = $state(null), form = $state(null), error = $state(''), busy = $state(false), deleting = $state(null);
-  let review = $state(null), upload = $state(null), running = $state(null);
+  let review = $state(null), upload = $state(null), making = $state(null), running = $state(null);
   const hosts = $derived((app.hosts ?? []).filter((h) => !h.is_self));
   const short = (commit) => commit.slice(0, 7);
   async function act(action) {
@@ -38,7 +39,9 @@
     const now = saved.find((r) => r.id === id);
     if (now.latest !== now.approved) await open(now);
   }); };
-  const edit = (r) => { form = r ? { ...empty, ...$state.snapshot(r), secret: '', vault: '' } : { ...empty, key_id: keys[0]?.id ?? null }; };
+  const make = (id = 0) => { form = upload = review = running = null; error = ''; making = { id }; };
+  const made = (id) => { making = null; act(async () => { await load(); const now = saved.find((r) => r.id === id); if (now.latest !== now.approved) await open(now); }); };
+  const edit = (r) => { if (r?.made) return make(r.id); form = r ? { ...empty, ...$state.snapshot(r), secret: '', vault: '' } : { ...empty, key_id: keys[0]?.id ?? null }; };
   const identify = () => act(async () => { const found = await api('POST', '/repositories/scan', { url: form.url }); form.host_key = found.host_key; form.fingerprint = found.fingerprint; });
   const withSnapshots = $derived(running?.hosts.some((id) => hosts.find((h) => h.id === id)?.integration_id));
   const open = async (r) => { review = null; const read = await api('GET', `/repositories/${r.id}/changes`); review = { ...read, id: r.id, first: !r.approved }; };
@@ -64,8 +67,9 @@
   const colour = (line) => (/^\+(?!\+\+)/.test(line) ? 'added' : /^-(?!--)/.test(line) ? 'removed' : /^diff /.test(line) ? 'file' : '');
 </script>
 
-<div class="bar"><p><span>{t('playbooks')}</span></p>{#if !can('admin')}{:else if form || upload}<button class="btn" onclick={() => (form = upload = null)}>{t('cancel')}</button>{:else}<button class="btn" onclick={() => local()}>{t('upload_files')}</button><button class="btn" onclick={() => edit()}>{t('add_repository')}</button>{/if}</div>
+<div class="bar"><p><span>{t('playbooks')}</span></p>{#if !can('admin')}{:else if making}{:else if form || upload}<button class="btn" onclick={() => (form = upload = null)}>{t('cancel')}</button>{:else}<button class="btn main" onclick={() => make()}>{t('make_playbook')}</button><button class="btn" onclick={() => local()}>{t('upload_files')}</button><button class="btn" onclick={() => edit()}>{t('add_repository')}</button>{/if}</div>
 <div class="grid">
+  {#if making}{#key making}<Recipe id={making.id} onsaved={made} onclose={() => (making = null)} />{/key}{/if}
   {#if upload}
     <form class="form pad" onsubmit={send}>
       <p>{t(upload.id ? 'upload_again_text' : 'upload_text', upload.name)}</p>
@@ -99,15 +103,15 @@
     </form>
   {/if}
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
-  {#if saved && !saved.length && !form && !upload}<p class="none">{t('no_repositories')}</p>{/if}
+  {#if saved && !saved.length && !form && !upload && !making}<p class="none">{t('no_repositories')}</p>{/if}
   {#each saved ?? [] as r (r.id)}
     <div class="group repo">
-      <div><b>{r.name}</b><span title={r.url}>{r.url || t('uploaded')}{r.branch && `, ${r.branch}`}</span></div>
+      <div><b>{r.name}</b><span title={r.url}>{r.url || t(r.made ? 'made_here' : 'uploaded')}{r.branch && `, ${r.branch}`}</span></div>
       {#if can('admin')}{#if r.latest !== r.approved && review?.id !== r.id}<button class="btn main" disabled={busy} onclick={() => act(() => open(r))}>{t('review_changes')}</button>{/if}
       <button class="btn" onclick={() => edit(r)}>{t('edit')}</button>
-      <button class="btn" disabled={busy} onclick={() => (r.url ? check(r) : local(r))}>{t(r.url ? 'look_for_changes' : 'upload_version')}</button>
+      {#if !r.made}<button class="btn" disabled={busy} onclick={() => (r.url ? check(r) : local(r))}>{t(r.url ? 'look_for_changes' : 'upload_version')}</button>{/if}
       <button class="btn red" onclick={() => (deleting = r)}>{t('delete')}</button>{/if}
-      <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {r.needs.length ? t('comes_with', r.needs.join(', ')) : ''} {t(r.url ? 'looked' : 'uploaded_on', when(r.checked))}</p>
+      <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {r.needs.length ? t('comes_with', r.needs.join(', ')) : ''} {r.made ? '' : t(r.url ? 'looked' : 'uploaded_on', when(r.checked))}</p>
     </div>
     {#if review?.id === r.id}
       <section class="pad review">
@@ -123,13 +127,13 @@
     {/if}
     {#if r.approved && !r.playbooks.length}<p class="none">{t('no_playbooks')}</p>{/if}
     {#each r.playbooks as path}
-      <div class="row"><span>{path}</span><button class="btn" onclick={() => (running = running?.id === r.id && running.path === path ? null : { id: r.id, path, hosts: [], check: true, snapshot: true })}>{t('run_it')}</button></div>
+      <div class="row"><span>{path}</span><button class="btn" onclick={() => (running = running?.id === r.id && running.path === path ? null : { id: r.id, made: r.made, path, hosts: [], check: true, snapshot: true })}>{t('run_it')}</button></div>
       {#if running?.id === r.id && running.path === path}
         <form class="form pad" onsubmit={run}>
-          <fieldset><legend>{t('which_hosts')}</legend>{#each hosts as h (h.id)}<label class="check" title={h.tags.join(', ')}><input type="checkbox" value={h.id} bind:group={running.hosts} disabled={h.busy}>{h.name}</label>{/each}</fieldset>
-          <p class="hint">{t('groups_hint')}</p>
+          <fieldset><legend>{t('which_hosts')}</legend>{#each hosts as h (h.id)}<label class="check" title={running.made && h.system !== 'linux' ? t('made_linux') : h.tags.join(', ')}><input type="checkbox" value={h.id} bind:group={running.hosts} disabled={h.busy || (running.made && h.system !== 'linux')}>{h.name}</label>{/each}</fieldset>
+          {#if !running.made}<p class="hint">{t('groups_hint')}</p>{/if}
           <label class="check"><input type="checkbox" bind:checked={running.check}>{t('simulate')}</label>
-          <p class="hint">{t('simulate_hint')}</p>
+          <p class="hint">{t(running.made ? 'made_simulate' : 'simulate_hint')}</p>
           {#if !running.check}
             {#if withSnapshots}<label class="check"><input type="checkbox" bind:checked={running.snapshot}>{t('snapshot_first')}</label>{/if}
             {#if !withSnapshots || !running.snapshot}<p>{t('no_snapshot_playbook')}</p>{/if}

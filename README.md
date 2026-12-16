@@ -20,7 +20,7 @@ does not affect the others.
 - Critical hosts last and one at a time. It stops after several failures in a row.
 - In waves: first some hosts and, if they go well, the rest. Hosts that need others never go at the same time.
 - Schedules, and notices by email, Telegram, ntfy or webhook.
-- Your own playbooks, from Git or from your computer.
+- Your own playbooks: made by choosing steps, from Git or from your computer.
 - Updates itself from the web, and goes back if the new version does not start.
 - An interface of its own for phones and tablets. Signing in with passkeys.
 - For teams: [roles, the account of the company and a record of who did what](docs/access.md).
@@ -80,6 +80,19 @@ trust: a playbook can also run code inside the application. What its
 `requirements.yml` asks for is downloaded once, on approving, and stays the same for
 that version. It can take a snapshot first, run on a schedule, read encrypted files
 with the Ansible Vault password, and stop between two tasks.
+
+You can also **make one by choosing steps**, without writing code: packages, services, files,
+users, scheduled tasks, reboots, checks and your own commands. What you get is an ordinary
+playbook, which is reviewed and approved like the others and can be downloaded. Only an
+administrator can make or change them. Its secrets are kept encrypted: a command reads
+them as `$NAME`, and a file as `{{ NAME }}`. To use it without Ronda, give them in the environment:
+
+```sh
+SECRET_TOKEN=... ansible-playbook -i inventory.yml my-playbook.yml
+```
+
+The packages are for Debian, Ubuntu, Fedora, Red Hat and similar. On others, such as Alpine, use a
+command. Windows is not included yet.
 
 **Policies** say what is updated, whether the snapshot is required, when to reboot
 and whether a failed update goes back on its own. That last one is off by default,

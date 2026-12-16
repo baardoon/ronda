@@ -11,9 +11,10 @@ FROM ${BASE}
 # "root" logs in as root and has no sudo at all; "sudo" logs in as an
 # unprivileged user.
 ARG ACCESS=root
+ARG EXTRA=
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      systemd systemd-sysv openssh-server python3 git $([ "$ACCESS" = sudo ] && echo sudo) \
+      systemd systemd-sysv openssh-server python3 git $([ "$ACCESS" = sudo ] && echo sudo python3-apt) $EXTRA \
  && rm -f /etc/ssh/ssh_host_*
 COPY --from=packages /repo /srv/repo
 COPY setup.sh /tmp/setup.sh

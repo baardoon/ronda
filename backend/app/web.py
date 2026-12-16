@@ -24,7 +24,7 @@ from starlette.requests import HTTPConnection
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import Base64Bytes, Field, StringConstraints
 
-from . import auth, copies, fleet, health, importing, notify, passkeys, reports, repositories, trail, vault
+from . import auth, copies, fleet, health, importing, notify, passkeys, recipes, reports, repositories, trail, vault
 from .advisories import Advisories
 from .channels import CHANNELS, TOKEN
 from .db import ADDRESS, Database
@@ -1208,9 +1208,9 @@ def repository_of(app, repository_id):
 async def list_repositories(request: Request):
     rows = request.app.state.db.all(
         "SELECT id, name, url, branch, login, key_id, latest, approved, playbooks, needs, checked, error,"
-        " secret IS NOT NULL AS has_secret, vault IS NOT NULL AS has_vault FROM repositories ORDER BY name")
+        " secret IS NOT NULL AS has_secret, vault IS NOT NULL AS has_vault, recipe != '' AS made FROM repositories ORDER BY name")
     return [{**r, "playbooks": json.loads(r["playbooks"]), "needs": json.loads(r["needs"]),
-             "has_secret": bool(r["has_secret"]), "has_vault": bool(r["has_vault"])} for r in rows]
+             "has_secret": bool(r["has_secret"]), "has_vault": bool(r["has_vault"]), "made": bool(r["made"])} for r in rows]
 
 
 async def read_repository(app, folder, url, branch, login, secret, key_id, host_key):
@@ -1276,11 +1276,75 @@ async def upload_again(repository_id: int, body: Files, user: User, request: Req
     """The whole set again: what is missing is deleted. Nothing new runs until it is approved."""
     app = request.app.state
     row, folder = repository_of(app, repository_id)
-    if row["url"]:
+    if row["url"] or row["recipe"]:
         raise Problem(409, "not_uploaded")
     latest = await asyncio.to_thread(repositories.upload, folder, [(f.path, f.content) for f in body.files], row["latest"])
     app.db.update("repositories", repository_id, latest=latest, checked=time.time())
     app.db.audit(user["name"], "repository_uploaded", row["name"])
+
+
+# Those made here by choosing steps: each time they are saved is one more version, to be approved like the others.
+
+def save_recipe(app, body, file, before=None):
+    """Returns its text, what to keep to go on editing, and the secrets."""
+    old = json.loads(app.vault.decrypt(before["secrets"]) or "{}") if before else {}
+    secrets = {name: old.get(name) if value is None else value for name, value in body.secrets.items()}
+    if None in secrets.values():
+        raise Problem(422, "invalid", field="secrets")
+    text = recipes.write(body, secrets)
+    recipe = {"file": file, "steps": body.model_dump()["steps"]}
+    return text, {"recipe": json.dumps(recipe), "secrets": app.vault.encrypt(json.dumps(secrets) if secrets else "")}
+
+
+@private.post("/playbooks/preview")
+async def preview_playbook(body: recipes.Draft):
+    return {"text": recipes.write(body, body.secrets), "file": recipes.file_name(body.name)}
+
+
+@private.post("/playbooks", status_code=201)
+async def make_playbook(body: recipes.SavedRecipe, user: User, request: Request):
+    app, name = request.app.state, uuid.uuid4().hex
+    if app.db.one("SELECT 1 FROM repositories WHERE name = ?", body.name):
+        raise Problem(409, "name_taken")
+    folder, file = app.manager.folder({"folder": name}), recipes.file_name(body.name)
+    text, values = save_recipe(app, body, file)
+    try:
+        latest = await asyncio.to_thread(repositories.upload, folder, [(file, text.encode())])
+        number = app.db.insert("repositories", name=body.name, url="", branch="", login="", folder=name, latest=latest,
+                               checked=time.time(), created=time.time(), **values)
+    except BaseException:
+        repositories.remove(folder)
+        raise
+    app.db.audit(user["name"], "playbook_made", body.name)
+    return {"id": number}
+
+
+def recipe_of(app, repository_id):
+    row, folder = repository_of(app, repository_id)
+    if not row["recipe"]:
+        raise Problem(404, "not_found")
+    return row, folder, json.loads(row["recipe"])
+
+
+@private.get("/playbooks/{repository_id}")
+async def read_playbook(repository_id: int, request: Request):
+    app = request.app.state
+    row, _, recipe = recipe_of(app, repository_id)
+    return {"id": row["id"], "name": row["name"], "steps": recipe["steps"], "file": recipe["file"],
+            "secrets": sorted(json.loads(app.vault.decrypt(row["secrets"]) or "{}"))}
+
+
+@private.put("/playbooks/{repository_id}")
+async def change_playbook(repository_id: int, body: recipes.SavedRecipe, user: User, request: Request):
+    """Nothing new runs until it is approved, except the secrets: they are not part of the version."""
+    app = request.app.state
+    row, folder, recipe = recipe_of(app, repository_id)
+    if app.db.one("SELECT 1 FROM repositories WHERE name = ? AND id != ?", body.name, repository_id):
+        raise Problem(409, "name_taken")
+    text, values = save_recipe(app, body, recipe["file"], row)
+    latest = await asyncio.to_thread(repositories.upload, folder, [(recipe["file"], text.encode())], row["latest"])
+    app.db.update("repositories", repository_id, name=body.name, latest=latest, checked=time.time(), **values)
+    app.db.audit(user["name"], "playbook_changed", body.name)
 
 
 @private.put("/repositories/{repository_id}")
@@ -1794,6 +1858,8 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
     @app.exception_handler(RequestValidationError)
     async def on_invalid(request, error):
         where = [p for p in error.errors()[0]["loc"] if p != "body"]  # never the value: it may be a password
+        if where[:1] == ["steps"] and len(where) > 2:      # its number, its kind and what is wrong in it
+            return problem(422, "invalid_step", step=where[1] + 1, field=str(next((p for p in where[3:] if isinstance(p, str)), "")))
         return problem(422, "invalid", field=str(where[0]) if where else "")
 
     if Path(frontend).is_dir():

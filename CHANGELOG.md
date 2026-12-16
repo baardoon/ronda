@@ -1,5 +1,14 @@
 # Changes
 
+## 0.9.2
+
+- **Make playbooks by choosing steps**, without writing code: packages, services, files, users, scheduled tasks, reboots,
+  checks and your own commands. Each step can have conditions, such as only on Debian or only if the previous one changed
+  something. There are examples to start from.
+- The result is an ordinary playbook: you can read it, download it and use it without Ronda. Like the others, it is
+  reviewed and approved before it runs, can be simulated, can take a snapshot first and can be scheduled.
+- **Secrets** for those playbooks, kept encrypted. They are not in the playbook and are hidden in the output.
+
 ## 0.9.1
 
 - Going back to a snapshot turns the machine on, also if it was already off. Before, it stayed off and the

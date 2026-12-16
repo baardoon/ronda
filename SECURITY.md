@@ -30,8 +30,9 @@ controls it controls them all. Keep it in a private network or behind a VPN.
 - A saved sudo password or token is not sent to another address without
   typing it again.
 - What people type is never evaluated as an Ansible template, and the only commands are
-  the backup command of each host and the playbooks a person approved.
-- Saved passwords are hidden in the output of Ansible.
+  the backup command of each host and the playbooks a person approved. Those made by choosing
+  steps are approved too, and only an administrator can make or change them.
+- Saved passwords, and the secrets of those playbooks, are hidden in the output of Ansible.
 - The container has no root user, no capabilities, a read-only file system and
   no access to the Docker socket. There is no telemetry: once a day it asks GitHub for the
   last version, which can be turned off.
@@ -43,7 +44,7 @@ controls it controls them all. Keep it in a private network or behind a VPN.
 - The master key is in the data volume by default. Encryption protects a copy of
   the database, not a copy of the whole volume: use `KEY_FILE`, the path of
   a file mounted from another place, to keep the key apart. Nothing protects the keys from someone who controls the container.
-- There is one kind of user, with every permission.
+- An administrator can do anything on every host, also with commands of their own. Give that role to few people.
 - A playbook of yours runs inside the application, so it can read the master key and the
   saved keys. That is why a version only runs after a person has seen and approved it.
   What it downloads from Ansible Galaxy is kept with that version, but not shown.

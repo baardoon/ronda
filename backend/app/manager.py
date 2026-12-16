@@ -7,7 +7,7 @@ import json
 import logging
 import time
 
-from . import reports
+from . import recipes, reports
 from .config import load_settings
 from .engine import Engine
 from .errors import UserError
@@ -189,6 +189,11 @@ class Manager:
         rows = [r for r in self._rows(ids) if not r["is_self"]]
         if not rows:
             raise UserError("This application runs there.")
+        if repository["recipe"]:
+            rows = [r for r in rows if r["system"] == "linux"]
+            if not rows:
+                raise UserError("This playbook is only for Linux.")
+        hidden = json.loads(self.vault.decrypt(repository["secrets"]) or "{}")
 
         def build(settings, workspace):
             files = workspace.dir / "files"
@@ -200,7 +205,8 @@ class Manager:
                 workspace._write(workspace.dir / "vault", password + "\n")
             return PlaybookRun(dataclasses.replace(settings, playbooks_dir=str(files)), workspace.hosts, path, check,
                                snapshot and not check, self.needs(repository, repository["approved"]), vault_file,
-                               {password} if len(password) >= 4 else (),
+                               {*hidden.values(), *([password] if len(password) >= 4 else [])},
+                               env={recipes.SECRET + name: value for name, value in hidden.items()},
                                **({"launch": self.launch} if self.launch else {}))
         run_id = self._launch(rows, build, groups=True, own=limits)
         self.db.insert("runs", id=run_id, kind="playbook", user=user, status="running", started=time.time(),

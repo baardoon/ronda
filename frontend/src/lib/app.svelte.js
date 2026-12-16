@@ -58,6 +58,7 @@ export async function api(method, path, body, file = false) {
   if (reply.status === 401) app.user = null;
   const code = data?.code ?? 'error';
   const text = code === 'invalid' ? t('e_invalid', texts['f_' + data.field] ? t('f_' + data.field) : data.field)
+    : code === 'invalid_step' ? t('e_invalid_step', data.step, t(texts['f_' + data.field] ? 'f_' + data.field : 'f_step'))
     : texts['e_' + code] ? t('e_' + code) : tr(data?.message) || `Error ${reply.status}`;
   throw { code, text, data };
 }

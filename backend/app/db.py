@@ -168,6 +168,10 @@ MIGRATIONS = [
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, digest TEXT NOT NULL UNIQUE, start TEXT NOT NULL,
       role TEXT NOT NULL, tags TEXT NOT NULL, created REAL NOT NULL, created_by TEXT NOT NULL, expires REAL, used REAL);
     """,
+    """
+    ALTER TABLE repositories ADD COLUMN recipe TEXT NOT NULL DEFAULT '';
+    ALTER TABLE repositories ADD COLUMN secrets BLOB;
+    """,
 ]
 
 

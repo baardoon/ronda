@@ -9,6 +9,7 @@ In **Settings, Access**. Nothing here is needed to use the application alone.
 | See hosts, runs, reports and vulnerabilities | Yes | Yes | Yes |
 | Search, update, reboot, go back to a snapshot | | Yes | Yes |
 | Run approved playbooks | | Yes | Yes |
+| Make, change and approve playbooks | | | Yes |
 | Update outside the hours of a policy | | | Yes |
 | Hosts, keys, policies, schedules, settings, people | | | Yes |
 

@@ -63,7 +63,7 @@ class PlaybookRun:
     """Offers what the manager uses of an Engine."""
 
     def __init__(self, settings, hosts, playbook, check=False, snapshot=False, needs=None, vault_file="",
-                 secrets=(), launch=launch):
+                 secrets=(), launch=launch, env=None):
         self.settings, self.playbook, self.check, self.launch = settings, playbook, check, launch
         self.hosts = {h.name: h for h in hosts}
         self.run = Run(settings.data_dir, new_run_id(settings.data_dir))
@@ -71,7 +71,7 @@ class PlaybookRun:
         self.snapshot = snapshot
         self.stop_file = self.run.dir.resolve() / "stop"
         self.env = {**search_paths(Path(settings.playbooks_dir), needs), "APP_STOP_FILE": str(self.stop_file),
-                    **({"ANSIBLE_VAULT_PASSWORD_FILE": vault_file} if vault_file else {})}
+                    **({"ANSIBLE_VAULT_PASSWORD_FILE": vault_file} if vault_file else {}), **(env or {})}
         self._names = list(self.hosts)
         self.cancelled = self.stopping = self.asked = False
         self.keys = {}                                   # (play, role) -> name of the column
