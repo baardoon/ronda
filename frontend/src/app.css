@@ -18,9 +18,13 @@ h1{font-size:20px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
 h2{font-size:15px;font-weight:600}
 [hidden]{display:none!important}
 
-.shell{height:100%;display:grid;grid-template-columns:228px minmax(0,1fr)}
+.shell{height:calc(100% - var(--band,0px));display:grid;grid-template-columns:228px minmax(0,1fr)}
 .nav{padding:14px 10px;display:flex;flex-direction:column;gap:1px;overflow:auto}
 .nav b{display:flex;align-items:center;gap:13px;font-size:28px;font-weight:600;letter-spacing:-.02em;padding:6px 8px 22px;text-transform:capitalize}
+.nav b span{display:grid;gap:3px;line-height:1.1}.nav b small{font-size:12px;font-weight:500;letter-spacing:0;color:var(--mid);text-transform:none;overflow-wrap:anywhere}
+/* What is not production is told everywhere, also before signing in. */
+.marked{--band:24px}
+.band{height:24px;display:grid;place-items:center;background:#f2c94c;color:#1b1b1c;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden}
 .nav a,.nav button{padding:5px 8px;border-radius:5px;color:var(--mid);display:flex;justify-content:space-between;gap:8px}
 .nav a:hover,.nav button:hover{background:var(--hover)}
 .nav a[aria-current]{background:var(--sel);color:var(--ink)}
@@ -96,7 +100,7 @@ input[type=checkbox]{accent-color:var(--ink)}
 code,.code{font:13px/1.6 var(--mono)}
 .code{display:block;background:var(--side);border:1px solid var(--line);border-radius:6px;padding:9px 11px;overflow-wrap:anywhere;user-select:all}
 
-.gate{min-height:100%;display:grid;place-items:center;padding:20px}
+.gate{min-height:calc(100% - var(--band,0px));display:grid;place-items:center;padding:20px}
 .gate form{width:min(340px,100%);display:grid;gap:14px}
 .gate h1{text-transform:capitalize;font-size:36px;letter-spacing:-.02em}
 .nav .alert{color:var(--bad);font-weight:600}

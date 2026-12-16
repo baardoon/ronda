@@ -8,6 +8,8 @@
   let saved = $state(null), form = $state(null), error = $state(''), busy = $state(false), deleting = $state(null);
   let review = $state(null), upload = $state(null), making = $state(null), running = $state(null);
   const hosts = $derived((app.hosts ?? []).filter((h) => !h.is_self));
+  const able = (h) => !h.busy && !(running.made && h.system !== 'linux');
+  const everyone = $derived(running ? hosts.filter(able).map((h) => h.id) : []);
   const short = (commit) => commit.slice(0, 7);
   async function act(action) {
     error = ''; busy = true;
@@ -130,7 +132,7 @@
       <div class="row"><span>{path}</span><button class="btn" onclick={() => (running = running?.id === r.id && running.path === path ? null : { id: r.id, made: r.made, path, hosts: [], check: true, snapshot: true })}>{t('run_it')}</button></div>
       {#if running?.id === r.id && running.path === path}
         <form class="form pad" onsubmit={run}>
-          <fieldset><legend>{t('which_hosts')}</legend>{#each hosts as h (h.id)}<label class="check" title={running.made && h.system !== 'linux' ? t('made_linux') : h.tags.join(', ')}><input type="checkbox" value={h.id} bind:group={running.hosts} disabled={h.busy || (running.made && h.system !== 'linux')}>{h.name}</label>{/each}</fieldset>
+          <fieldset><legend>{t('which_hosts')}</legend><label class="check all"><input type="checkbox" disabled={!everyone.length} checked={everyone.length > 0 && everyone.every((id) => running.hosts.includes(id))} indeterminate={running.hosts.length > 0 && !everyone.every((id) => running.hosts.includes(id))} onchange={(e) => (running.hosts = e.target.checked ? everyone : [])}>{t('everyone')}</label>{#each hosts as h (h.id)}<label class="check" title={running.made && h.system !== 'linux' ? t('made_linux') : h.tags.join(', ')}><input type="checkbox" value={h.id} bind:group={running.hosts} disabled={!able(h)}>{h.name}</label>{/each}</fieldset>
           {#if !running.made}<p class="hint">{t('groups_hint')}</p>{/if}
           <label class="check"><input type="checkbox" bind:checked={running.check}>{t('simulate')}</label>
           <p class="hint">{t(running.made ? 'made_simulate' : 'simulate_hint')}</p>
@@ -156,5 +158,6 @@
   .review{display:grid;gap:12px}.review pre{max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:10px 12px}
   .review ul{margin:0;padding-inline-start:18px;max-height:120px;overflow:auto}
   .added{color:var(--ok)}.removed{color:var(--bad)}.file{color:var(--ink);font-weight:600}
+  .all{flex-basis:100%}
   fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 14px}legend{padding:0 0 6px;color:var(--mid)}
 </style>

@@ -40,7 +40,8 @@
   let beat = 0;
   setInterval(() => { if (app.user && !app.held_back && !document.hidden && (running || ++beat % 4 === 0)) refresh().catch(() => {}); }, 2500);
 
-  $effect(() => { document.title = app.project && app.project[0].toUpperCase() + app.project.slice(1); });
+  $effect(() => { document.title = (app.environment && app.environment + ' · ') + (app.project && app.project[0].toUpperCase() + app.project.slice(1)); });
+  $effect(() => { document.documentElement.classList.toggle('marked', !!app.environment); });
   $effect(() => { document.documentElement.lang = app.language; });
   async function logout() {
     await api('POST', '/logout').catch(() => {});
@@ -55,6 +56,7 @@
 
 <svelte:window onkeydown={keys} />
 
+{#if app.environment}<div class="band" role="note">{app.environment}</div>{/if}
 {#if !app.ready}
   <div class="gate"><p class="mid">{error || t('loading')}</p></div>
 {:else if parts[0] === 'invitation' && parts[1]}
@@ -66,7 +68,7 @@
 {:else}
   <div class="shell">
     {#if app.touch}<TouchNav page={parts[0]} {pending} {running} {urgent} />{:else}<nav class="nav">
-      <b><Logo size={48} busy={running > 0} />{app.project}</b>
+      <b><Logo size={48} busy={running > 0} /><span>{app.project}{#if app.environment}<small>{app.environment}</small>{/if}</span></b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
       <a href="#/vulnerabilities" aria-current={at('vulnerabilities')}>{t('vulnerabilities')}<i class="alert">{urgent || ''}</i></a>

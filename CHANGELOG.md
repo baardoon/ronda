@@ -5,6 +5,9 @@
 - In playbooks made by choosing steps, the **reboot** step failed in containers: it did not notice that the host was back.
 - Hosts without D-Bus, such as a minimal Debian 12, can be rebooted too.
 - After an update, a reboot is also offered when only some **services** are left to restart.
+- An installation that is not the real one can say so: give it a name in Settings, such as "Pre-production", and it is shown
+  in a band at the top, under the logo and in the title of the page.
+- **All**, when choosing the hosts of a playbook.
 
 ## 0.9.2
 

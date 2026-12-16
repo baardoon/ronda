@@ -176,3 +176,15 @@ def test_from_the_steps_to_the_hosts(web):  # noqa: F811
     assert wrong.status_code == 422 and (wrong.json()["step"], wrong.json()["field"]) == (2, "when")
     assert client.put(url, json={**new, "steps": [{"kind": "file", "title": "x", "action": "delete", "path": "/etc"}]}).status_code == 400
     assert client.delete(f"/api/repositories/{number}").status_code == 200 and client.get(url).status_code == 404
+
+
+def test_which_installation_this_is(web):  # noqa: F811
+    client = web()
+    assert client.get("/api/session").json()["environment"] == ""
+    sign_up(client)
+    assert client.put("/api/environment", json={"name": " Pre-production "}).status_code == 200
+    assert client.put("/api/environment", json={"name": "x" * 25}).status_code == 422
+    client.post("/api/logout")
+    assert client.get("/api/session").json()["environment"] == "Pre-production"      # also before signing in
+    assert client.get("/api/manifest").json()["name"].endswith("(Pre-production)")
+    assert client.put("/api/environment", json={"name": ""}).status_code == 401

@@ -1,9 +1,11 @@
 /* Phones and tablets. The classes are set in app.svelte.js: touch for both, phone for the small ones. */
 .touch body{font-size:15px;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
-.touch .shell{height:100dvh;display:flex}
+.touch .shell{height:calc(100dvh - var(--band,0px) - var(--notch,0px));display:flex}
+/* With the band, it is the band that leaves room for the camera. */
+.phone.marked{--notch:env(safe-area-inset-top,0px)}.phone .band{box-sizing:content-box;padding-top:var(--notch)}
 .touch.phone .shell{flex-direction:column}
 .touch main{flex:1;margin:0;border:0;border-radius:0;border-inline-start:1px solid var(--line)}
-.touch.phone main{border:0;padding-top:env(safe-area-inset-top)}
+.touch.phone main{border:0;padding-top:env(safe-area-inset-top)}.touch.phone.marked main{padding-top:0}
 .touch .bar{min-height:58px;padding:0 12px 0 18px}
 .touch .bar p{font-size:19px;font-weight:600}
 .touch .btn{height:42px;padding:0 14px;border-radius:8px;justify-content:center}
@@ -27,6 +29,7 @@
 .narrow .work{grid-template-columns:minmax(0,1fr);position:relative}
 .narrow .det{position:absolute;inset:0 0 0 auto;width:min(520px,82%);height:auto;border:0;border-inline-start:1px solid var(--line);box-shadow:-12px 0 40px rgb(0 0 0/.25);z-index:3}
 .phone .det{position:fixed;inset:0;width:100%;box-shadow:none;border:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);z-index:5}
+.phone.marked .det{top:calc(var(--band) + var(--notch));padding-top:0}
 .phone .two{grid-template-columns:minmax(0,1fr) 96px}
 
 /* Lists with a name, some facts and a button: the facts go below the name. */

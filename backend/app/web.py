@@ -344,12 +344,18 @@ class UpdateOptions(Body):
     timezone: Annotated[str, must(lambda name: name in available_timezones())]
 
 
+def environment(db):
+    """What this installation is for, if it is not the real one."""
+    row = db.one("SELECT value FROM settings WHERE name = 'environment'")
+    return json.loads(row["value"]) if row else ""
+
+
 @public.get("/session")
 async def session_info(request: Request, session: Annotated[str | None, Cookie()] = None):
     app = request.app.state
     user = app.sessions.user(session)
     info = {"project": PROJECT, "setup": app.setup is not None, "user": None,
-            "passkeys": bool(app.db.one("SELECT 1 FROM passkeys")), "sso": app.sso.label()}
+            "passkeys": bool(app.db.one("SELECT 1 FROM passkeys")), "sso": app.sso.label(), "environment": environment(app.db)}
     if user:
         info.update(user=user["name"], language=user["language"], version=version(PROJECT),
                     second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer() if user["role"] == "admin" else "",
@@ -360,9 +366,10 @@ async def session_info(request: Request, session: Annotated[str | None, Cookie()
 
 
 @public.get("/manifest")
-async def manifest():
+async def manifest(request: Request):
     """So that a phone can keep it among its applications."""
-    return {"name": PROJECT[0].upper() + PROJECT[1:], "start_url": "/", "display": "standalone",
+    name, kind = PROJECT[0].upper() + PROJECT[1:], environment(request.app.state.db)
+    return {"name": f"{name} ({kind})" if kind else name, "start_url": "/", "display": "standalone",
             "background_color": "#101011", "theme_color": "#101011",
             "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
                       {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
@@ -1626,6 +1633,17 @@ async def put_settings(body: Limits, user: User, request: Request):
         db.run("INSERT INTO settings VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
                name, json.dumps(value))
     db.audit(user["name"], "settings_changed")
+
+
+class Environment(Body):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=24), must(str.isprintable)]
+
+
+@private.put("/environment")
+async def put_environment(body: Environment, user: User, request: Request):
+    db = request.app.state.db
+    db.run("INSERT INTO settings VALUES ('environment', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", json.dumps(body.name))
+    db.audit(user["name"], "settings_changed", body.name)
 
 
 # A name of one's own, through a reverse proxy

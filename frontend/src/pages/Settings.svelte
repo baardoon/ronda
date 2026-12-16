@@ -14,7 +14,7 @@
   const tabs = can('admin') ? ['general', 'notices', 'security', 'access', 'system', 'activity'] : ['general', 'security'];
   const at = $derived(tabs.includes(tab) ? tab : 'general');
   let limits = $state(null), note = $state({}), chosen = $state(theme());
-  let current = $state(''), password = $state('');
+  let current = $state(''), password = $state(''), place = $state(app.environment);
   async function load() {
     if (!can('admin')) return;
     try { limits = await api('GET', '/settings'); } catch (e) { note = { text: e.text }; }
@@ -24,6 +24,7 @@
     try { await action(); note = { where, ok: true, text: t('saved') }; } catch (e) { note = { where, text: e.text }; }
   }
   const saveLimits = (e) => { e.preventDefault(); act('runs', () => api('PUT', '/settings', $state.snapshot(limits))); };
+  const savePlace = (e) => { e.preventDefault(); act('place', async () => { await api('PUT', '/environment', { name: place }); app.environment = place = place.trim(); }); };
   const savePassword = (e) => { e.preventDefault(); act('password', async () => { await api('PUT', '/password', { current, password }); current = password = ''; }); };
 </script>
 
@@ -49,6 +50,13 @@
       <label><span>{t('clock')}</span><select value={getClock()} onchange={(e) => setClock(e.target.value)}>
         {#each ['auto', '24', '12'] as x}<option value={x}>{t('clock_' + x)}</option>{/each}</select></label>
     </section>
+    {#if can('admin')}
+    <section><form class="form" onsubmit={savePlace}>
+      <h2>{t('environment')}</h2>
+      <label><span>{t('environment_name')}</span><input bind:value={place} maxlength="24" autocomplete="off" list="places" placeholder={t('environment_none')}><datalist id="places"><option value={t('environment_pre')}></option><option value={t('environment_test')}></option></datalist><span class="hint">{t('environment_hint')}</span></label>
+      <div class="buttons"><button class="btn">{t('save')}</button>{@render message('place')}</div>
+    </form></section>
+    {/if}
     {#if limits}
   <section><form class="form" onsubmit={saveLimits}>
           <h2>{t('set_runs')}</h2>
