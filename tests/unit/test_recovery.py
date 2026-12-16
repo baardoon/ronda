@@ -58,7 +58,10 @@ def test_snapshot_and_back(pve, ref):
     assert guest["status"] == "running", "it must be started again"
     guest["status"] = "stopped"
     provider.rollback(ref, "update-1")
-    assert guest["status"] == "stopped", "it was off before"
+    assert guest["status"] == "running", "it was off, perhaps because of the update: it is checked next"
+    pve.backend.start = lambda vmid: 1 / 0
+    with pytest.raises(UserError, match="could not be started"):
+        provider.rollback(ref, "update-1")
     provider.delete(ref, "update-1")
     provider.delete(ref, "update-1")
     assert guest["snapshots"] == {}

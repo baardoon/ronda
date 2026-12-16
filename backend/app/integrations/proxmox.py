@@ -193,13 +193,17 @@ class Proxmox:
                 for s in self._call("GET", path + "/snapshot") if s["name"] != "current"]
 
     def rollback(self, ref, snapshot_id):
-        node, path, guest = self._guest(ref)
+        node, path, _ = self._guest(ref)
         if not self._exists(path, snapshot_id):
             raise UserError("The snapshot no longer exists.")
         self._finish(node, self._call("POST", f"{path}/snapshot/{snapshot_id}/rollback"))
-        # Without its memory, the guest stays off after going back.
-        if guest.get("status") == "running" and self._call("GET", path + "/status/current")["status"] != "running":
-            self._finish(node, self._call("POST", path + "/status/start"))
+        # Without its memory, the guest stays off after going back. If it already was, it is started too: it is
+        # checked next, and someone who goes back from a system that does not work may have turned it off.
+        if self._call("GET", path + "/status/current")["status"] != "running":
+            try:
+                self._finish(node, self._call("POST", path + "/status/start"))
+            except UserError as error:
+                raise UserError(f"It is back at the snapshot, but it could not be started: {error}") from None
 
     def delete(self, ref, snapshot_id):
         node, path, _ = self._guest(ref)

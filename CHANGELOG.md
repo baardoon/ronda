@@ -1,5 +1,10 @@
 # Changes
 
+## 0.9.1
+
+- Going back to a snapshot turns the machine on, also if it was already off. Before, it stayed off and the
+  check waited five minutes for nothing.
+
 ## 0.9.0
 
 For teams. Nothing of this has to be set up to go on as before: who already was a user is an administrator.

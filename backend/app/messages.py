@@ -69,6 +69,7 @@ PHRASES = [   # English, Spanish, French. The most specific first.
     ("APT cannot work out the upgrade.", "APT no puede calcular la actualización.", "APT ne peut pas calculer la mise à jour."),
     ("Could not refresh the package lists. {0}", "No se ha podido actualizar la lista de paquetes. {0}", "Impossible d'actualiser la liste des paquets. {0}"),
     ("Excluded, but other updates need it: {0}.", "Excluido, pero otras actualizaciones lo necesitan: {0}.", "Exclu, mais d'autres mises à jour en ont besoin : {0}."),
+    ("It is back at the snapshot, but it could not be started: {0}", "Ha vuelto al snapshot, pero no se ha podido encender: {0}", "Revenu au snapshot, mais la machine n’a pas pu démarrer : {0}"),
     ("It is back at the snapshot, but something is wrong. {0}", "Ha vuelto al snapshot, pero algo va mal. {0}", "Revenu au snapshot, mais quelque chose ne va pas. {0}"),
     ("It must have a snapshot before updating, and no provider is configured.", "Su política exige un snapshot antes de actualizar, y no tiene con qué hacerlo.", "Sa politique exige un snapshot avant la mise à jour, et rien n'est configuré pour le faire."),
     ("No snapshot provider.", "Sin proveedor de snapshots.", "Aucun fournisseur de snapshots."),
