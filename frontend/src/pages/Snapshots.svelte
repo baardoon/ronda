@@ -1,5 +1,5 @@
 <script>
-  import { api, app, fullDate, go, refresh, t, tr, when } from '../lib/app.svelte.js';
+  import { can, api, app, fullDate, go, refresh, t, tr, when } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Rollback from '../lib/Rollback.svelte';
   const OLD = 14 * 86400, now = Date.now() / 1000;
@@ -10,7 +10,7 @@
     try { rows = await api('GET', '/snapshots'); } catch (e) { error = e.text; }
   }
   // Asking the platform can be slow: what is known is shown meanwhile.
-  const look = () => api('GET', '/snapshots/others').then((found) => (there = found), () => {});
+  const look = () => can('operator') && api('GET', '/snapshots/others').then((found) => (there = found), () => {});
   load(); look();
   $effect(() => { void app.runs.map((r) => r.status).join(); load(); });
 
@@ -40,10 +40,10 @@
   }
 </script>
 
-<div class="bar"><p><span>{t('snapshots')}</span></p><button class="btn" disabled={!able.length} onclick={() => (making = { host: able.find((h) => h.name === of)?.id ?? able[0].id, note: '', keep: false })}>{t('take_snapshot')}</button></div>
+<div class="bar"><p><span>{t('snapshots')}</span></p>{#if can('operator')}<button class="btn" disabled={!able.length} onclick={() => (making = { host: able.find((h) => h.name === of)?.id ?? able[0].id, note: '', keep: false })}>{t('take_snapshot')}</button>{/if}</div>
 {#if error}<p class="none error" role="alert">{error}</p>{/if}
 {#if rows && !rows.length && !there?.others.length}
-  <p class="none">{t('no_snapshots_yet')}{#if !able.length} <a class="link" href="#/integrations">{t('integrations')}</a>{/if}</p>
+  <p class="none">{t('no_snapshots_yet')}{#if !able.length && can('admin')} <a class="link" href="#/integrations">{t('integrations')}</a>{/if}</p>
 {:else if rows}
   <div class="head">
     <div class="tools">
@@ -56,19 +56,19 @@
     {#if within.some(old)}<p class="hint warn">{t('snap_old_hint')}</p>{/if}
   </div>
   <div class="grid">
-    <div class="row cols"><span><input type="checkbox" aria-label={t('select_all')} checked={shown.length > 0 && shown.every((s) => marked.includes(s.id))} onchange={(e) => (marked = e.target.checked ? shown.map((s) => s.id) : [])}></span>
+    <div class="row cols"><span><input type="checkbox" class:off={!can('operator')} aria-label={t('select_all')} checked={shown.length > 0 && shown.every((s) => marked.includes(s.id))} onchange={(e) => (marked = e.target.checked ? shown.map((s) => s.id) : [])}></span>
       <span>{t('host')}</span><span>{t('taken')}</span><span>{t('snap_why')}</span><span>{t('snap_end')}</span><span></span></div>
     {#each shown as s (s.id)}
       <div class="row snap" class:sel={marked.includes(s.id)}>
-        <span class="tick"><input type="checkbox" aria-label={t('select', `${s.host ?? s.ref}, ${fullDate(s.created)}`)} value={s.id} bind:group={marked}></span>
+        <span class="tick"><input type="checkbox" class:off={!can('operator')} aria-label={t('select', `${s.host ?? s.ref}, ${fullDate(s.created)}`)} value={s.id} bind:group={marked}></span>
         <span class="who">{#if s.host}<a href="#/hosts/{s.host_id}">{s.host}</a>{:else}<span class="mid">{s.ref}, {t('host_deleted')}</span>{/if}</span>
         <span title={s.name}>{when(s.created)}<span class="low">, {days(s)}</span></span>
-        <span>{#if s.kind}<a href="#/runs/{s.run_id}">{origin(s)}</a>{:else}{origin(s)}{/if}<button class="low note" onclick={() => { note = s.note; noting = s; }}>{s.note || t('add_note')}</button></span>
+        <span>{#if s.kind}<a href="#/runs/{s.run_id}">{origin(s)}</a>{:else}{origin(s)}{/if}<button class="low note" disabled={!can('operator')} onclick={() => { note = s.note; noting = s; }}>{s.note || t('add_note')}</button></span>
         <span class="mid">{ends(s)}</span>
         <span class="buttons">
-          <button class="btn" disabled={!s.usable || s.busy || gone(s)} title={s.usable ? '' : t('snap_unusable')} onclick={() => (returning = s)}>{t('go_back')}</button>
+          {#if can('operator')}<button class="btn" disabled={!s.usable || s.busy || gone(s)} title={s.usable ? '' : t('snap_unusable')} onclick={() => (returning = s)}>{t('go_back')}</button>
           <button class="btn" onclick={() => keep(s)}>{t(s.keep ? 'release' : 'keep')}</button>
-          <button class="btn red" disabled={s.busy} onclick={() => (dropping = [s])}>{t('delete')}</button>
+          <button class="btn red" disabled={s.busy} onclick={() => (dropping = [s])}>{t('delete')}</button>{/if}
         </span>
         {#if gone(s) || s.error}<span class="error why">{gone(s) ? t('snap_gone') : tr(s.error)}</span>{/if}
       </div>
@@ -103,7 +103,7 @@
 {/if}
 
 <style>
-  .head{padding-top:10px}.tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;padding-inline-start:8px}.tools .buttons{padding-bottom:8px}.tools select{width:auto;height:28px}
+  .off{display:none}  .head{padding-top:10px}.tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;padding-inline-start:8px}.tools .buttons{padding-bottom:8px}.tools select{width:auto;height:28px}
   .warn{padding-bottom:10px}.link,.who a{text-decoration:none}.link{text-decoration:underline}.row a:hover{text-decoration:underline}
   .row{grid-template-columns:28px minmax(90px,1fr) minmax(130px,1.1fr) minmax(130px,1.5fr) minmax(110px,1fr) 290px;padding-block:4px}
   .row>span:first-child{text-overflow:clip;padding:0}.who{font-weight:500}

@@ -14,7 +14,8 @@ from test_web import add, client, finish, sign_up, web  # noqa: F401
 
 from app import channels
 from app.channels import valid_url
-from app.notify import Notifier
+from app.notify import Notifier, describe
+from app.state import HostState, RunState
 from app.schedules import GRACE, next_time
 from app.store import open_run
 
@@ -161,7 +162,7 @@ def test_when_the_time_is_over_no_more_start(web, receiver):  # noqa: F811
     run = finish(client, client.portal.call(begin))
     assert [h["status"] for h in run["hosts"]] == ["changed", "not_started", "not_started"] and run["reason"] == "window"
     wait(lambda: receiver.received)
-    assert "2 hosts left for the next one" in receiver.received[0][1]["title"]
+    assert "2 hosts were left" in receiver.received[0][1]["title"]
 
 
 def test_report(client, receiver):  # noqa: F811
@@ -185,7 +186,7 @@ def test_report(client, receiver):  # noqa: F811
     wait(lambda: receiver.received)
     sent = receiver.received[0][1]
     assert sent["title"] == "2 de 5 equipos al día" and sent["problem"] and sent["lead"].startswith("Informe")
-    for line in ("- web1: ", "- web2: 2, 1 de seguridad", "Necesitan reiniciarse\nweb2", "Sin comprobar desde hace una semana\nweb3", "\nweb4"):
+    for line in ("- web1: ", "- web2: 2 paquetes, 1 de seguridad", "Necesitan reiniciarse\nweb2", "Sin comprobar desde hace una semana\nweb3", "\nweb4"):
         assert line in sent["message"], sent["message"]
 
 
@@ -250,7 +251,7 @@ def test_what_each_webhook_wants(web, receiver):  # noqa: F811
     time.sleep(0.1)
     (path, message), = receiver.received
     assert path == "/hook/secret-part?k=1"
-    assert "1 of 2 hosts with problems" in message["text"] == message["content"] and "web2: " in message["message"]
+    assert message["title"] == "web2 has failed" and message["text"] == message["content"] and "web2: " in message["message"]
     assert message["run"]["hosts"] == {"web1": "changed", "web2": "failed"}
 
 
@@ -258,7 +259,8 @@ def test_pending_packages_are_told(client, receiver):  # noqa: F811
     hook(client, receiver, wanted="changes")
     finish(client, client.post("/api/runs", json={"kind": "search", "hosts": [add(client)]}).json()["id"])
     wait(lambda: receiver.received)
-    assert "pending on 1 hosts" in receiver.received[0][1]["title"]
+    assert receiver.received[0][1]["title"] == "web1: 1 update waiting"
+    assert "Packages\na" in receiver.received[0][1]["message"]
 
 
 def test_retries_and_the_address_is_never_shown(client, receiver, tmp_path, caplog):  # noqa: F811
@@ -325,7 +327,7 @@ def test_telegram(client, receiver, monkeypatch):  # noqa: F811
     number = channel(client, "telegram", {"chat": "42"}, BOT)
     assert send_test(client, number).status_code == 200
     path, message = receiver.received[-1]
-    assert path == f"/bot{BOT}/sendMessage" and message["chat_id"] == "42" and message["text"].startswith("<b>It works")
+    assert path == f"/bot{BOT}/sendMessage" and message["chat_id"] == "42" and message["text"].startswith("\u2713 <b>It works")
     assert message["parse_mode"] == "HTML" and message["disable_notification"] is True
     receiver.answers, receiver.reply = [400, 401], {"ok": False, "description": "Bad Request: chat not found"}
     assert "chat not found" in send_test(client, number).text
@@ -432,12 +434,46 @@ def test_each_service_gets_its_own_format(monkeypatch):
     channels.Webhook.send({}, "https://chat.example.com/hook", example())
     telegram, slack, discord, other = sent
     # What comes from a host is never taken as format, and cutting it leaves no mark open.
-    assert telegram["text"].startswith("<b>1 &lt; 2</b>") and "a &lt;b&gt;&amp;" in telegram["text"] and telegram["disable_notification"] is False
+    assert telegram["text"].startswith("\u2715 <b>1 &lt; 2</b>") and "a &lt;b&gt;&amp;" in telegram["text"] and telegram["disable_notification"] is False
     assert telegram["text"].count("<b>") == telegram["text"].count("</b>") and len(telegram["text"]) < 4096
-    assert telegram["text"].endswith('<a href="https://updates.example.com/#/runs/1">Open</a>')
+    assert telegram["reply_markup"]["inline_keyboard"] == [[{"text": "Open", "url": "https://updates.example.com/#/runs/1"}]]
     assert slack["attachments"][0]["color"] == "#cf3434" and "<b>" not in slack["attachments"][0]["text"]
     assert len(discord["embeds"][0]["description"]) <= 4096 and "\\_x\\_\\*" in discord["embeds"][0]["description"]
     assert discord["allowed_mentions"] == {"parse": []} and other == example()
     mail = channels.page(example())
     assert "<b>" not in mail and "a, b" in mail and 'href="https://updates.example.com/#/runs/1"' in mail
     assert "href" not in channels.page(example(link=""))
+
+
+def test_telegram_without_a_button(monkeypatch):
+    """It refuses the addresses of some private networks, and then the title is the link."""
+    sent = []
+
+    def request(url, payload=None, headers=None):
+        sent.append(payload)
+        return (400, {"description": "Bad Request: inline keyboard button URL is invalid"}) if "reply_markup" in payload else (200, {"result": {}})
+    monkeypatch.setattr(channels, "request", request)
+    channels.Telegram.send({"chat": "1"}, BOT, example())
+    assert len(sent) == 2 and sent[1]["text"].startswith('\u2715 <b><a href="https://updates.example.com/#/runs/1">1 &lt; 2</a></b>')
+
+
+def told(kind, language="en", reason="", status="ok", user="admin", **hosts):
+    """The title and the line below it. Each host: its status and how many packages it had, one of security."""
+    state = RunState(id="x", status=status, reason=reason, started=1, finished=61)
+    for name, (how, number) in hosts.items():
+        state.hosts[name] = host = HostState(name, status=how)
+        host.steps["search"].data = {"packages": [{"name": f"p{n}", "security": not n} for n in range(number)]}
+    return describe(state, kind, user, language)[1:3]
+
+
+def test_what_they_say():
+    ok, off = ("ok", 0), ("offline", 0)
+    assert told("search", "es", a=ok, b=ok) == ("Los 2 equipos están al día", "Búsqueda · 1 min · admin")
+    assert told("search", "es", a=ok)[0] == "a está al día" and told("search", "fr", a=ok, b=off)[0] == "a est à jour"
+    assert told("search", "es", a=("ok", 1), b=ok)[0] == "a: 1 actualización pendiente"
+    assert told("search", "es", a=("ok", 5), b=("ok", 2)) == ("7 actualizaciones pendientes en 2 equipos", "Búsqueda · 7 paquetes, 2 de seguridad · 1 min · admin")
+    assert told("update", "es", a=("changed", 3), b=("changed", 1), user="key:panel") == ("2 equipos actualizados", "Actualización · 4 paquetes, 2 de seguridad · 1 min · API: panel")
+    assert told("update", "es", a=("changed", 3), b=("failed", 1), status="failed")[0] == "b ha fallado"
+    assert told("update", "es", a=("failed", 0), b=("failed", 1), c=ok, status="failed")[0] == "2 de 3 equipos han fallado"
+    assert told("reboot", a=("changed", 0))[0] == "a has been rebooted" and told("search", a=off)[0] == "a is off"
+    assert told("update", a=("changed", 1), b=("not_started", 0), status="stopped", reason="window")[0] == "The time was over: 1 host was left"

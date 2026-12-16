@@ -1,5 +1,6 @@
 """SQLite: users, hosts, keys and the list of runs. Events and output are files."""
 import contextlib
+import contextvars
 import sqlite3
 import threading
 import time
@@ -150,11 +151,32 @@ MIGRATIONS = [
     ALTER TABLE schedules ADD COLUMN waves TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE schedules ADD COLUMN progress TEXT NOT NULL DEFAULT '';
     """,
+    """
+    ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin';
+    ALTER TABLE users ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN sso TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN seen REAL;
+    UPDATE users SET seen = (SELECT max(created) FROM sessions WHERE user_id = users.id);
+    ALTER TABLE users ADD COLUMN invite TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN invite_until REAL NOT NULL DEFAULT 0;
+    CREATE UNIQUE INDEX users_sso ON users (sso) WHERE sso != '';
+    ALTER TABLE sessions ADD COLUMN strong INTEGER NOT NULL DEFAULT 0;
+    UPDATE sessions SET strong = 1 WHERE user_id IN (SELECT id FROM users WHERE totp IS NOT NULL);
+    ALTER TABLE audit ADD COLUMN address TEXT NOT NULL DEFAULT '';
+    CREATE TABLE api_keys (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, digest TEXT NOT NULL UNIQUE, start TEXT NOT NULL,
+      role TEXT NOT NULL, tags TEXT NOT NULL, created REAL NOT NULL, created_by TEXT NOT NULL, expires REAL, used REAL);
+    """,
 ]
 
 
 KEPT = 2             # copies from before a change of version
-AUDITED = 20_000     # entries: anyone can fail to sign in
+AUDITED = 100_000     # entries: anyone can fail to sign in
+
+
+# From where each request comes, for what is written down while it is served.
+ADDRESS = contextvars.ContextVar("address", default="")
 
 
 class Database:
@@ -218,7 +240,7 @@ class Database:
         return self.run(f"UPDATE {table} SET {assigned} WHERE id = ?", *values.values(), row_id).rowcount
 
     def audit(self, user, action, target=""):
-        number = self.insert("audit", time=time.time(), user=user, action=action, target=target)
+        number = self.insert("audit", time=time.time(), user=user, action=action, target=target, address=ADDRESS.get())
         self.run("DELETE FROM audit WHERE id <= ?", number - AUDITED)
 
     def close(self):

@@ -23,6 +23,8 @@ does not affect the others.
 - Your own playbooks, from Git or from your computer.
 - Updates itself from the web, and goes back if the new version does not start.
 - An interface of its own for phones and tablets. Signing in with passkeys.
+- For teams: [roles, the account of the company and a record of who did what](docs/access.md).
+- [API](docs/api.md) with keys, and metrics for Prometheus.
 - One container and one volume. No account, no telemetry.
 
 > **Status: beta.** Every Linux distribution above is tested with real updates in containers.

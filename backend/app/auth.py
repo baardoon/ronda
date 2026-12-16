@@ -14,6 +14,8 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 IDLE = 24 * 3600
 MAX_AGE = 7 * 24 * 3600
+MAX_AGE_SSO = 12 * 3600      # so that who leaves the company does not stay here
+INVITED = 3 * 24 * 3600
 MIN_PASSWORD = 10
 
 hasher = PasswordHasher()
@@ -22,6 +24,7 @@ NOBODY = hasher.hash(secrets.token_hex(16))
 
 
 def check_password(stored, password):
+    stored = stored if stored and stored.startswith("$") else None      # nobody has chosen one yet, or it is elsewhere
     try:
         return hasher.verify(stored or NOBODY, password) and stored is not None
     except (VerificationError, InvalidHashError):
@@ -47,17 +50,20 @@ class Sessions:
     def __init__(self, db):
         self.db = db
 
-    def open(self, user_id):
+    def open(self, user_id, strong=False):
         now, token = time.time(), secrets.token_urlsafe(32)
         self.db.run("DELETE FROM sessions WHERE created < ? OR used < ?", now - MAX_AGE, now - IDLE)
-        self.db.insert("sessions", token=_digest(token), user_id=user_id, created=now, used=now)
+        self.db.insert("sessions", token=_digest(token), user_id=user_id, created=now, used=now, strong=int(strong))
+        self.db.run("UPDATE users SET seen = ? WHERE id = ?", now, user_id)
         return token
 
     def user(self, token):
         now = time.time()
         row = token and self.db.one(
-            "SELECT users.*, used FROM sessions JOIN users ON users.id = user_id"
-            " WHERE token = ? AND sessions.created > ? AND used > ?", _digest(token), now - MAX_AGE, now - IDLE)
+            "SELECT users.*, used, strong, sessions.created AS since FROM sessions JOIN users ON users.id = user_id"
+            " WHERE token = ? AND sessions.created > ? AND used > ? AND disabled = 0", _digest(token), now - MAX_AGE, now - IDLE)
+        if row and row["sso"] and row["since"] < now - MAX_AGE_SSO:
+            return None
         if row and now - row["used"] > 60:
             self.db.run("UPDATE sessions SET used = ? WHERE token = ?", now, _digest(token))
         return row
@@ -67,6 +73,16 @@ class Sessions:
 
     def close_all(self, user_id):
         self.db.run("DELETE FROM sessions WHERE user_id = ?", user_id)
+
+
+def invitation():
+    """To choose a password without anyone else knowing it. Only its hash is kept."""
+    token = secrets.token_urlsafe(32)
+    return token, _digest(token), time.time() + INVITED
+
+
+def invited(db, token):
+    return db.one("SELECT * FROM users WHERE invite = ? AND invite_until > ? AND disabled = 0 AND sso = ''", _digest(token), time.time())
 
 
 class Attempts:

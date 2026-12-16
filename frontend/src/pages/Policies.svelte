@@ -1,5 +1,5 @@
 <script>
-  import { api, clockTime, t } from '../lib/app.svelte.js';
+  import { can, api, clockTime, t } from '../lib/app.svelte.js';
   import Days from '../lib/Days.svelte';
   import Dialog from '../lib/Dialog.svelte';
   import Time from '../lib/Time.svelte';
@@ -24,7 +24,7 @@
   }
 </script>
 
-<div class="bar"><p><span>{t('policies')}</span></p><button class="btn" onclick={() => (form ? (form = null) : edit())}>{form ? t('cancel') : t('add_policy')}</button></div>
+<div class="bar"><p><span>{t('policies')}</span></p>{#if can('admin')}<button class="btn" onclick={() => (form ? (form = null) : edit())}>{form ? t('cancel') : t('add_policy')}</button>{/if}</div>
 <div class="grid">
   {#if form}
     <form class="form pad" onsubmit={save}>
@@ -59,8 +59,8 @@
   {#if error}<p class="none error" role="alert">{error}</p>{/if}
   {#each policies ?? [] as p (p.id)}
     <div class="row item">
-      <button onclick={() => edit(p)}>{p.id === 1 && p.name === 'Default' ? t('default_policy') : p.name}</button><span class="mid" title={summary(p)}>{summary(p)}</span><span class="mid">{t('used_by', p.hosts)}</span>
-      <button class="btn red" disabled={p.id === 1 || p.hosts > 0} onclick={() => (deleting = p)}>{t('delete')}</button>
+      <button disabled={!can('admin')} onclick={() => edit(p)}>{p.id === 1 && p.name === 'Default' ? t('default_policy') : p.name}</button><span class="mid" title={summary(p)}>{summary(p)}</span><span class="mid">{t('used_by', p.hosts)}</span>
+      {#if can('admin')}<button class="btn red" disabled={p.id === 1 || p.hosts > 0} onclick={() => (deleting = p)}>{t('delete')}</button>{:else}<span></span>{/if}
     </div>
   {/each}
 </div>

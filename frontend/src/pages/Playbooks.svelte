@@ -1,5 +1,5 @@
 <script>
-  import { api, app, go, refresh, t, when } from '../lib/app.svelte.js';
+  import { can, api, app, go, refresh, t, when } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   const empty = { id: 0, name: '', url: '', branch: '', login: '', secret: '', vault: '', key_id: null, host_key: '', fingerprint: '' };
   let keys = $state([]);
@@ -14,7 +14,7 @@
     busy = false;
   }
   const load = async () => { saved = await api('GET', '/repositories'); };
-  act(async () => { await load(); keys = await api('GET', '/keys'); });
+  act(async () => { await load(); if (can('admin')) keys = await api('GET', '/keys'); });
   // Files of the computer, each with its path. A chosen folder is not part of the paths.
   const base64 = (file) => new Promise((done, fail) => {
     const reader = new FileReader();
@@ -64,7 +64,7 @@
   const colour = (line) => (/^\+(?!\+\+)/.test(line) ? 'added' : /^-(?!--)/.test(line) ? 'removed' : /^diff /.test(line) ? 'file' : '');
 </script>
 
-<div class="bar"><p><span>{t('playbooks')}</span></p>{#if form || upload}<button class="btn" onclick={() => (form = upload = null)}>{t('cancel')}</button>{:else}<button class="btn" onclick={() => local()}>{t('upload_files')}</button><button class="btn" onclick={() => edit()}>{t('add_repository')}</button>{/if}</div>
+<div class="bar"><p><span>{t('playbooks')}</span></p>{#if !can('admin')}{:else if form || upload}<button class="btn" onclick={() => (form = upload = null)}>{t('cancel')}</button>{:else}<button class="btn" onclick={() => local()}>{t('upload_files')}</button><button class="btn" onclick={() => edit()}>{t('add_repository')}</button>{/if}</div>
 <div class="grid">
   {#if upload}
     <form class="form pad" onsubmit={send}>
@@ -103,10 +103,10 @@
   {#each saved ?? [] as r (r.id)}
     <div class="group repo">
       <div><b>{r.name}</b><span title={r.url}>{r.url || t('uploaded')}{r.branch && `, ${r.branch}`}</span></div>
-      {#if r.latest !== r.approved && review?.id !== r.id}<button class="btn main" disabled={busy} onclick={() => act(() => open(r))}>{t('review_changes')}</button>{/if}
+      {#if can('admin')}{#if r.latest !== r.approved && review?.id !== r.id}<button class="btn main" disabled={busy} onclick={() => act(() => open(r))}>{t('review_changes')}</button>{/if}
       <button class="btn" onclick={() => edit(r)}>{t('edit')}</button>
       <button class="btn" disabled={busy} onclick={() => (r.url ? check(r) : local(r))}>{t(r.url ? 'look_for_changes' : 'upload_version')}</button>
-      <button class="btn red" onclick={() => (deleting = r)}>{t('delete')}</button>
+      <button class="btn red" onclick={() => (deleting = r)}>{t('delete')}</button>{/if}
       <p class="low">{r.approved ? t('approved_version', short(r.approved)) : t('nothing_approved')}{r.approved && r.latest !== r.approved ? ' ' + t('newer_version', short(r.latest)) : ''} {r.needs.length ? t('comes_with', r.needs.join(', ')) : ''} {t(r.url ? 'looked' : 'uploaded_on', when(r.checked))}</p>
     </div>
     {#if review?.id === r.id}

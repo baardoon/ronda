@@ -1,5 +1,5 @@
 <script>
-  import { app, t } from '../lib/app.svelte.js';
+  import { app, can, t } from '../lib/app.svelte.js';
   import Logo from '../lib/Logo.svelte';
   let { onfind, onlogout, urgent } = $props();
 </script>
@@ -7,7 +7,7 @@
 <div class="grid">
   <div class="top"><Logo size={76} /><div><h1>{app.project}</h1><p class="low">V: {app.version}, {app.user}</p></div></div>
   <button onclick={onfind}>{t('find')}</button>
-  {#each ['vulnerabilities', 'reports', 'snapshots', 'policies', 'integrations', 'keys', 'settings'] as page}
+  {#each ['vulnerabilities', 'reports', 'snapshots', 'policies', 'integrations', 'keys', 'settings'].filter((x) => can('admin') || !['integrations', 'keys'].includes(x)) as page}
     <a href="#/{page}">{t(page)}{#if page === 'settings' && app.newer}<span class="error">{t('new_one', app.newer)}</span>{:else if page === 'vulnerabilities' && urgent}<span class="error">{t('hosts_n', urgent)}</span>{/if}</a>
   {/each}
   <button onclick={onlogout}>{t('logout')}</button>

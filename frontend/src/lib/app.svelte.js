@@ -5,7 +5,7 @@ import { texts } from './i18n.js';
 export const languages = { en: 'English', es: 'Español', fr: 'Français' };
 const browser = Object.keys(languages).find((code) => navigator.language?.startsWith(code)) ?? 'en';
 export const app = $state({
-  project: '', user: null, setup: false, ready: false, version: '', license: '', url: '', platforms: [], language: browser, second_factor: false, passkeys: false, touch: false, phone: false, narrow: false, recovery_left: 0, newer: '',
+  project: '', user: null, role: 'viewer', tags: [], external: false, held_back: false, sso: '', setup: false, ready: false, version: '', license: '', url: '', platforms: [], language: browser, second_factor: false, passkeys: false, touch: false, phone: false, narrow: false, recovery_left: 0, newer: '',
   path: location.hash.slice(1) || '/hosts', hosts: null, runs: [], confirming: null,
 });
 
@@ -66,8 +66,11 @@ export async function loadSession() {
   Object.assign(app, await api('GET', '/session'), { ready: true });
   if (!phrases.length) phrases = (await api('GET', '/phrases')).map(([english, ...others]) =>
     [new RegExp(`^${literal(english).replace(/\\\{\d\\\}/g, '(.*?)')}$`, 's'), others]);
-  if (app.user) await refresh();
+  if (app.user && !app.held_back) await refresh();
 }
+// The server decides; this is only not to show what it would refuse.
+const roles = ['viewer', 'operator', 'admin'];
+export const can = (role) => roles.indexOf(app.role) >= roles.indexOf(role);
 export async function refresh() {
   [app.hosts, app.runs] = await Promise.all([api('GET', '/hosts'), api('GET', '/runs')]);
 }
@@ -75,7 +78,7 @@ export async function refresh() {
 export async function start(kind, hosts, force = false) {
   let id;
   try { ({ id } = await api('POST', '/runs', { kind, hosts, force })); } catch (e) {
-    if (e.code !== 'outside_hours' || force) throw e;
+    if (e.code !== 'outside_hours' || force || !can('admin')) throw e;
     const names = e.data.hosts.join(', ');
     // After the dialog that asked for it has gone.
     setTimeout(() => (app.confirming = { title: t('outside_title'), text: t('outside_text', names), action: t('do_anyway'), run: () => start(kind, hosts, true) }));
@@ -106,7 +109,7 @@ export function setTheme(value) {
 }
 
 // A run is started by a person or by a schedule.
-export const who = (user) => user.startsWith('schedule:') ? t('by_schedule', user.slice(9)) : user;
+export const who = (user) => user.startsWith('schedule:') ? t('by_schedule', user.slice(9)) : user.startsWith('key:') ? t('by_key', user.slice(4)) : user;
 
 // 12 or 24 hours: what the person chose or, if nothing, what their language uses.
 let clock = $state('auto');
@@ -131,6 +134,6 @@ export function duration(seconds) {
 export function when(time) {
   if (!time) return t('never');
   const date = new Date(time * 1000), days = (Date.now() - date) / 864e5;
-  return date.toLocaleString(app.language, days < 1 && date.getDate() === new Date().getDate()
+  return date.toLocaleString(app.language, Math.abs(days) < 1 && date.getDate() === new Date().getDate()
     ? { hour: '2-digit', minute: '2-digit', ...cycle() } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...cycle() });
 }

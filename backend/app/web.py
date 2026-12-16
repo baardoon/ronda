@@ -9,36 +9,40 @@ import sqlite3
 import tempfile
 import time
 import uuid
-from importlib.metadata import packages_distributions, version
+from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import unquote
 from zoneinfo import available_timezones
 
 import segno
-from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import HTTPConnection
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from pydantic import AfterValidator, Base64Bytes, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import Base64Bytes, Field, StringConstraints
 
-from . import auth, copies, fleet, health, importing, notify, passkeys, reports, repositories, vault
+from . import auth, copies, fleet, health, importing, notify, passkeys, reports, repositories, trail, vault
 from .advisories import Advisories
 from .channels import CHANNELS, TOKEN
-from .db import Database
+from .db import ADDRESS, Database
 from .errors import UserError
+from .gate import (PROJECT, ApiKeys, Body, Mine, Password, Problem, Tag, Text, User, UserName, client, complete, confirm_password,
+                   held_back, must, open_session, operating, own, private, public, second_factor_required, viewing, with_password)
 from .integrations import PLATFORMS, PROVIDERS
 from .manager import LIMITS, ROWS, InUse, Manager, output, seen
 from .messages import LANGUAGES, PHRASES
 from .releases import Releases
 from .schedules import Scheduler, next_time
+from .sso import Sso
 from .state import ALL_STEPS
+
+from . import people  # noqa: E402, F401  its routes
 
 log = logging.getLogger("uvicorn.error")
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-PROJECT = packages_distributions()["app"][0]
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; "
                                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -57,27 +61,6 @@ class TooBig(HTTPException):
     """Of this kind because the others become a 400 while the body is read."""
 
 
-class Problem(Exception):
-    """An error the interface knows how to explain, by its code."""
-
-    def __init__(self, status, code, message="", **more):
-        self.status, self.code, self.message, self.more = status, code, message, more
-
-
-def must(check):
-    def validate(value):
-        if not check(value):
-            raise ValueError("not valid")
-        return value
-    return AfterValidator(validate)
-
-
-class Body(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
-Password = Annotated[str, Field(min_length=auth.MIN_PASSWORD, max_length=256)]
 Address = Annotated[str, StringConstraints(strip_whitespace=True, max_length=253), must(fleet.valid_address)]
 Port = Annotated[int, Field(ge=1, le=65535)]
 Language = Literal[LANGUAGES]
@@ -85,7 +68,7 @@ Language = Literal[LANGUAGES]
 
 class Setup(Body):
     code: str = Field(max_length=100)
-    name: Text
+    name: UserName
     password: Password
     language: Language = "en"
 
@@ -143,9 +126,6 @@ class NewKey(Body):
 class Scan(Body):
     address: Address
     port: Port = 22
-
-
-Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32, pattern=r"^[^,]*$")]
 
 
 class Tags(Body):
@@ -364,38 +344,16 @@ class UpdateOptions(Body):
     timezone: Annotated[str, must(lambda name: name in available_timezones())]
 
 
-# Everything that uses the database is async: plain functions run in other threads,
-# and the connection is not shared between threads.
-async def current_user(request: Request, session: Annotated[str | None, Cookie()] = None):
-    user = request.app.state.sessions.user(session)
-    if not user:
-        raise Problem(401, "login_required")
-    return user
-
-
-User = Annotated[dict, Depends(current_user)]
-public = APIRouter(prefix="/api")
-private = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
-
-
-def open_session(request, response, user_id):
-    response.set_cookie("session", request.app.state.sessions.open(user_id), max_age=auth.MAX_AGE,
-                        httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api")
-
-
-def client(request):
-    return request.client.host if request.client else ""
-
-
 @public.get("/session")
 async def session_info(request: Request, session: Annotated[str | None, Cookie()] = None):
     app = request.app.state
     user = app.sessions.user(session)
     info = {"project": PROJECT, "setup": app.setup is not None, "user": None,
-            "passkeys": bool(app.db.one("SELECT 1 FROM passkeys"))}
+            "passkeys": bool(app.db.one("SELECT 1 FROM passkeys")), "sso": app.sso.label()}
     if user:
         info.update(user=user["name"], language=user["language"], version=version(PROJECT),
-                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer(),
+                    second_factor=bool(user["totp"]), recovery_left=len(json.loads(user["recovery"])), newer=app.releases.newer() if user["role"] == "admin" else "",
+                    role=user["role"], tags=json.loads(user["tags"]), external=bool(user["sso"]), held_back=held_back(app.db, user),
                     license="MIT", url=app.releases.url,
                     platforms=[{k: p[k] for k in ("id", "name", "icon")} for p in PLATFORMS])
     return info
@@ -432,6 +390,33 @@ async def setup(body: Setup, request: Request, response: Response):
     user_id = app.db.insert("users", name=body.name, password=hashed, language=body.language, created=time.time())
     app.db.audit(body.name, "setup")
     open_session(request, response, user_id)
+
+
+class Invitation(Body):
+    token: str = Field(max_length=100)
+    password: Password
+
+
+@public.post("/invitation")
+async def accept_invitation(body: Invitation, request: Request, response: Response):
+    """Whoever has the link chooses the password. It works once."""
+    app, key = request.app.state, ("invitation", client(request))
+    if app.attempts.blocked(key):
+        raise Problem(429, "too_many_attempts")
+    if not auth.invited(app.db, body.token):
+        app.attempts.failed(key)
+        raise Problem(403, "link_expired")
+    hashed = await auth.slow(auth.hasher.hash, body.password)
+    user = auth.invited(app.db, body.token)
+    if not user:    # two at once
+        raise Problem(403, "link_expired")
+    app.db.update("users", user["id"], password=hashed, invite="", invite_until=0)
+    app.sessions.close_all(user["id"])
+    app.db.audit(user["name"], "link_used")
+    if user["totp"]:        # the link is only in place of the password
+        return {"user": user["name"]}
+    open_session(request, response, user["id"])
+    return {}
 
 
 @public.post("/restore")
@@ -491,12 +476,15 @@ async def login(body: Login, request: Request, response: Response):
     if not await auth.slow(auth.check_password, user and user["password"], body.password):
         for limit, key in keys:
             limit.failed(key)
-        app.db.audit(body.name if user else "?", "login_failed", client(request))
+        app.db.audit(body.name if user else "?", "login_failed")
         raise Problem(403, "wrong_login")
     if user["totp"]:
         second_factor(app, user, body.code)
-    app.db.audit(user["name"], "login", client(request))
-    open_session(request, response, user["id"])
+    if user["disabled"]:
+        raise Problem(403, "disabled")
+    app.db.update("users", user["id"], seen=time.time())
+    app.db.audit(user["name"], "login")
+    open_session(request, response, user["id"], strong=bool(user["totp"]))
 
 
 @public.post("/logout")
@@ -505,7 +493,7 @@ async def logout(request: Request, response: Response, session: Annotated[str | 
     response.delete_cookie("session", path="/api")
 
 
-@private.put("/password")
+@own.put("/password", dependencies=[Depends(with_password)])
 async def change_password(body: NewPassword, user: User, request: Request, response: Response):
     app = request.app.state
     await confirm_password(app, user, body.current)
@@ -513,19 +501,10 @@ async def change_password(body: NewPassword, user: User, request: Request, respo
     app.db.update("users", user["id"], password=hashed)
     app.sessions.close_all(user["id"])
     app.db.audit(user["name"], "password_changed")
-    open_session(request, response, user["id"])
+    open_session(request, response, user["id"], bool(user["strong"]))
 
 
-async def confirm_password(app, user, password):
-    key = ("password", user["id"])
-    if app.attempts.blocked(key):
-        raise Problem(429, "too_many_attempts")
-    if not await auth.slow(auth.check_password, user["password"], password):
-        app.attempts.failed(key)
-        raise Problem(403, "wrong_password")
-
-
-@private.post("/second-factor/start")
+@own.post("/second-factor/start", dependencies=[Depends(with_password)])
 async def start_second_factor(body: PasswordOnly, user: User, request: Request):
     app = request.app.state
     await confirm_password(app, user, body.password)
@@ -536,7 +515,7 @@ async def start_second_factor(body: PasswordOnly, user: User, request: Request):
     return {"secret": secret, "image": segno.make(auth.totp_uri(name, user["name"], secret), error="m").svg_data_uri(scale=5, border=3, light="#fff")}
 
 
-@private.post("/second-factor")
+@own.post("/second-factor", dependencies=[Depends(with_password)])
 async def set_second_factor(body: Code, user: User, request: Request, response: Response):
     """Only once the phone gives a good code: nobody is left outside by a bad scan."""
     app = request.app.state
@@ -549,14 +528,16 @@ async def set_second_factor(body: Code, user: User, request: Request, response: 
     app.db.update("users", user["id"], totp=app.vault.encrypt(secret), totp_last=step, recovery=saved)
     app.sessions.close_all(user["id"])   # those opened with the password alone
     app.db.audit(user["name"], "second_factor_on")
-    open_session(request, response, user["id"])
+    open_session(request, response, user["id"], strong=True)
     return {"recovery": codes}
 
 
-@private.post("/second-factor/remove")
+@own.post("/second-factor/remove", dependencies=[Depends(with_password)])
 async def remove_second_factor(body: Login, user: User, request: Request):
     app = request.app.state
     await confirm_password(app, user, body.password)
+    if second_factor_required(app.db):
+        raise Problem(409, "second_factor_required")
     if user["totp"]:
         second_factor(app, user, body.code)
         app.db.update("users", user["id"], totp=None, recovery="[]")
@@ -579,7 +560,7 @@ async def passkey_login(body: PasskeyLogin, request: Request, response: Response
     app, key = request.app.state, ("passkey", client(request))
     if app.attempts.blocked(key):
         raise Problem(429, "too_many_attempts")
-    saved = app.db.one("SELECT passkeys.*, users.name AS user FROM passkeys JOIN users ON users.id = user_id"
+    saved = app.db.one("SELECT passkeys.*, users.name AS user, users.disabled FROM passkeys JOIN users ON users.id = user_id"
                        " WHERE credential = ?", body.id)
     try:
         if not saved:
@@ -588,19 +569,22 @@ async def passkey_login(body: PasskeyLogin, request: Request, response: Response
             passkeys.decode, (body.client_data, body.device_data, body.signature)))
     except passkeys.Rejected as reason:
         app.attempts.failed(key)
-        app.db.audit(saved["user"] if saved else "?", "login_failed", f"{client(request)}, passkey: {reason}")
+        app.db.audit(saved["user"] if saved else "?", "login_failed", f"passkey: {reason}")
         raise Problem(403, "wrong_passkey") from None
+    if saved["disabled"]:
+        raise Problem(403, "disabled")
     app.db.update("passkeys", saved["id"], counter=counter, used=time.time())
-    app.db.audit(saved["user"], "login_passkey", f"{client(request)}, {saved['name']}")
-    open_session(request, response, saved["user_id"])
+    app.db.update("users", saved["user_id"], seen=time.time())
+    app.db.audit(saved["user"], "login_passkey", saved["name"])
+    open_session(request, response, saved["user_id"], strong=True)
 
 
-@private.get("/passkeys")
+@own.get("/passkeys")
 async def list_passkeys(user: User, request: Request):
     return request.app.state.db.all("SELECT id, name, origin, created, used FROM passkeys WHERE user_id = ? ORDER BY id", user["id"])
 
 
-@private.post("/passkeys/start")
+@own.post("/passkeys/start", dependencies=[Depends(with_password), Depends(complete)])
 async def start_passkey(body: PasswordAndCode, user: User, request: Request):
     """It will open the door on its own, so it asks for all that the door asks for now."""
     app = request.app.state
@@ -613,7 +597,7 @@ async def start_passkey(body: PasswordAndCode, user: User, request: Request):
             "known": [row["credential"] for row in mine]}
 
 
-@private.post("/passkeys", status_code=201)
+@own.post("/passkeys", dependencies=[Depends(with_password), Depends(complete)], status_code=201)
 async def add_passkey(body: NewPasskey, user: User, request: Request):
     app = request.app.state
     try:
@@ -626,7 +610,7 @@ async def add_passkey(body: NewPasskey, user: User, request: Request):
     app.db.audit(user["name"], "passkey_added", body.name)
 
 
-@private.delete("/passkeys/{passkey_id}")
+@own.delete("/passkeys/{passkey_id}")
 async def delete_passkey(passkey_id: int, user: User, request: Request):
     db = request.app.state.db
     saved = db.one("SELECT * FROM passkeys WHERE id = ? AND user_id = ?", passkey_id, user["id"])
@@ -636,7 +620,7 @@ async def delete_passkey(passkey_id: int, user: User, request: Request):
     db.audit(user["name"], "passkey_deleted", saved["name"])
 
 
-@private.put("/profile")
+@own.put("/profile")
 async def profile(body: Profile, user: User, request: Request):
     request.app.state.db.update("users", user["id"], language=body.language)
 
@@ -696,13 +680,14 @@ def public_host(row, busy, ends):
     return row
 
 
-@private.get("/hosts")
-async def list_hosts(request: Request):
+@viewing.get("/hosts")
+async def list_hosts(request: Request, mine: Mine):
     app = request.app.state
     busy = app.manager.busy_hosts()
     ends = app.advisories.support()
-    hosts = [public_host(r, busy, ends) for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name")]
+    hosts = [public_host(r, busy, ends) for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name") if r["id"] in mine.hosts]
     for host in hosts:
+        host["depends"] = [i for i in host["depends"] if i in mine.hosts]
         # Those of the machine it was before, if it was changed, cannot be used.
         host["snapshots"] = app.db.all(
             "SELECT id, name, run_id, created, error FROM snapshots WHERE host_id = ? AND integration_id = ? AND ref = ?"
@@ -818,17 +803,19 @@ async def edit_host(host_id: int, body: HostBody, user: User, request: Request):
     app.db.audit(user["name"], "host_edited", body.name)
 
 
-@private.get("/hosts/{host_id}/history")
-async def host_history(host_id: int, request: Request, before: float | None = None):
+@viewing.get("/hosts/{host_id}/history")
+async def host_history(host_id: int, request: Request, mine: Mine, before: float | None = None):
+    mine.check(host_id)
     rows = request.app.state.db.all(
         "SELECT run_id, time, kind, status, message, packages FROM history WHERE host_id = ? AND time < ? ORDER BY time DESC LIMIT 20",
         host_id, before or 1e12)
     return [{**r, "packages": json.loads(r["packages"])} for r in rows]
 
 
-@private.get("/hosts/{host_id}/changes")
-async def host_changes(host_id: int, request: Request):
+@viewing.get("/hosts/{host_id}/changes")
+async def host_changes(host_id: int, request: Request, mine: Mine):
     """What is pending, with what changes in each package."""
+    mine.check(host_id)
     app = request.app.state
     row = app.db.one("SELECT * FROM hosts WHERE id = ?", host_id)
     if not row:
@@ -836,9 +823,9 @@ async def host_changes(host_id: int, request: Request):
     return app.advisories.of_host(row)
 
 
-@private.get("/vulnerabilities")
-async def list_vulnerabilities(request: Request):
-    return request.app.state.advisories.all()
+@viewing.get("/vulnerabilities")
+async def list_vulnerabilities(request: Request, mine: Mine):
+    return request.app.state.advisories.all(mine.hosts)
 
 
 @private.put("/vulnerabilities")
@@ -847,26 +834,30 @@ async def set_vulnerabilities(body: Switch, user: User, request: Request):
     request.app.state.db.audit(user["name"], "settings_changed")
 
 
-@private.post("/vulnerabilities/check")
-async def look_for_vulnerabilities(request: Request):
+@operating.post("/vulnerabilities/check")
+async def look_for_vulnerabilities(request: Request, mine: Mine):
     await request.app.state.advisories.look()
-    return request.app.state.advisories.all()
+    return request.app.state.advisories.all(mine.hosts)
 
 
-@private.get("/reports")
-async def get_report(request: Request, since: float, until: float, zone: str = "UTC", hosts: str = ""):
+@viewing.get("/reports")
+async def get_report(request: Request, mine: Mine, since: float, until: float, zone: str = "UTC", hosts: str = ""):
     """What was done between two moments. `hosts`: their ids, separated by commas; without it, all."""
     if not 0 < until - since <= 5 * 366 * 86400 or not 0 <= since < 1e11:
         raise Problem(422, "invalid")
     try:
-        return reports.report(request.app.state.db, since, until, zone, {int(i) for i in hosts.split(",")} if hosts else None)
+        wanted = {int(i) for i in hosts.split(",")} if hosts else None
+        if mine.tags:
+            wanted = set(mine.hosts) & (wanted if wanted is not None else set(mine.hosts))
+        return reports.report(request.app.state.db, since, until, zone, wanted)
     except (ValueError, KeyError, OSError):      # neither a time zone nor a list of numbers
         raise Problem(422, "invalid") from None
 
 
-@private.delete("/hosts/{host_id}/waiting")
-async def forget_waiting(host_id: int, user: User, request: Request):
+@operating.delete("/hosts/{host_id}/waiting")
+async def forget_waiting(host_id: int, user: User, request: Request, mine: Mine):
     """What was left for when it is on again."""
+    mine.check(host_id)
     db = request.app.state.db
     row = db.one("SELECT name FROM hosts WHERE id = ?", host_id)
     if not row:
@@ -886,8 +877,9 @@ async def delete_host(host_id: int, user: User, request: Request):
     app.db.audit(user["name"], "host_deleted", row["name"])
 
 
-@private.post("/hosts/{host_id}/test")
-async def test_host(host_id: int, request: Request):
+@operating.post("/hosts/{host_id}/test")
+async def test_host(host_id: int, request: Request, mine: Mine):
+    mine.check(host_id)
     app = request.app.state
     idle_host(app, host_id)
     row = app.db.one(f"{ROWS} WHERE hosts.id = ?", host_id)
@@ -899,7 +891,7 @@ async def test_host(host_id: int, request: Request):
 
 # Policies
 
-@private.get("/policies")
+@viewing.get("/policies")
 async def list_policies(request: Request):
     rows = request.app.state.db.all(
         "SELECT *, (SELECT count(*) FROM hosts WHERE coalesce(policy_id, 1) = policies.id) AS hosts"
@@ -1020,45 +1012,47 @@ async def list_guests(integration_id: int, request: Request):
 
 # Snapshots
 
-@private.get("/snapshots")
-async def list_snapshots(request: Request):
+@viewing.get("/snapshots")
+async def list_snapshots(request: Request, mine: Mine):
     manager = request.app.state.manager
     busy = manager.busy_hosts()
     names = ("id", "name", "host_id", "host", "integration", "ref", "run_id", "kind", "created", "expires", "note", "error", "days", "most")
     return [{**{n: s[n] for n in names}, "keep": bool(s["keep"]), "busy": s["host"] in busy,
-             "usable": bool(s["usable"]) and not s["is_self"]} for s in manager.snapshots()]
+             "usable": bool(s["usable"]) and not s["is_self"]} for s in manager.snapshots() if not mine.tags or s["host_id"] in mine.hosts]
 
 
-@private.get("/snapshots/others")
-async def other_snapshots(request: Request):
-    return await request.app.state.manager.others()
+@operating.get("/snapshots/others")
+async def other_snapshots(request: Request, mine: Mine):
+    return await request.app.state.manager.others(mine.names() if mine.tags else None)
 
 
-@private.post("/snapshots", status_code=201)
-async def take_snapshot(body: NewSnapshot, user: User, request: Request):
+@operating.post("/snapshots", status_code=201)
+async def take_snapshot(body: NewSnapshot, user: User, request: Request, mine: Mine):
+    mine.check(body.host_id)
     return {"id": await request.app.state.manager.create_snapshot(body.host_id, body.note, body.keep, user["name"])}
 
 
-@private.put("/snapshots/{snapshot_id}")
-async def edit_snapshot(snapshot_id: int, body: SnapshotNote, user: User, request: Request):
+@operating.put("/snapshots/{snapshot_id}")
+async def edit_snapshot(snapshot_id: int, body: SnapshotNote, user: User, request: Request, mine: Mine):
     app = request.app.state
-    row = snapshot_of(app, snapshot_id)
+    row = snapshot_of(app, snapshot_id, mine)
     app.db.update("snapshots", snapshot_id, keep=int(body.keep), note=body.note)
     if bool(row["keep"]) != body.keep:
         app.db.audit(user["name"], "snapshot_kept" if body.keep else "snapshot_released", row["name"])
 
 
-def snapshot_of(app, snapshot_id):
+def snapshot_of(app, snapshot_id, mine):
     row = app.db.one("SELECT * FROM snapshots WHERE id = ?", snapshot_id)
     if not row:
         raise Problem(404, "not_found")
+    mine.check(row["host_id"])
     return row
 
 
-@private.post("/snapshots/{snapshot_id}/rollback", status_code=201)
-async def rollback_host(snapshot_id: int, body: Confirmation, user: User, request: Request):
+@operating.post("/snapshots/{snapshot_id}/rollback", status_code=201)
+async def rollback_host(snapshot_id: int, body: Confirmation, user: User, request: Request, mine: Mine):
     app = request.app.state
-    snapshot = snapshot_of(app, snapshot_id)
+    snapshot = snapshot_of(app, snapshot_id, mine)
     host = app.db.one("SELECT name FROM hosts WHERE id = ?", snapshot["host_id"])
     if not host:
         raise Problem(404, "not_found")
@@ -1068,32 +1062,47 @@ async def rollback_host(snapshot_id: int, body: Confirmation, user: User, reques
     return {"id": app.manager.start("rollback", [snapshot["host_id"]], user["name"], snapshot)}
 
 
-@private.delete("/snapshots/{snapshot_id}")
-async def delete_snapshot(snapshot_id: int, user: User, request: Request):
+@operating.delete("/snapshots/{snapshot_id}")
+async def delete_snapshot(snapshot_id: int, user: User, request: Request, mine: Mine):
     app = request.app.state
-    snapshot = snapshot_of(app, snapshot_id)
+    snapshot = snapshot_of(app, snapshot_id, mine)
     await app.manager.delete_snapshot(snapshot)
     app.db.audit(user["name"], "snapshot_deleted", snapshot["name"])
 
 
 # Runs
 
-@private.get("/runs")
-async def list_runs(request: Request, before: float | None = None):
-    rows = request.app.state.db.all("SELECT * FROM runs WHERE started < ? ORDER BY started DESC, id DESC LIMIT 50",
-                                    before or 1e12)
+@viewing.get("/runs")
+async def list_runs(request: Request, mine: Mine, before: float | None = None):
+    db, rows = request.app.state.db, []
+    for row in db.run("SELECT * FROM runs WHERE started < ? ORDER BY started DESC, id DESC", before or 1e12):
+        row = dict(row)
+        there = mine.within(row)
+        if there or not mine.tags:
+            rows.append({**row, "there": there})
+            if len(rows) == 50:
+                break
     active = request.app.state.manager.active
 
-    def done(run_id):
-        hosts = active[run_id].run.state.hosts.values() if run_id in active else ()
-        return sum(h.status not in ("waiting", "running") for h in hosts)
-    return [{**r, "hosts": list(json.loads(r["hosts"])), "counts": json.loads(r["counts"]), "seen": bool(r["seen"]), "done": done(r["id"]),
+    def done(row):
+        hosts = active[row["id"]].run.state.hosts.values() if row["id"] in active else ()
+        return sum(h.status not in ("waiting", "running") for h in hosts if h.name in row["there"])
+
+    def counts(row):
+        if len(row["there"]) == len(json.loads(row["hosts"])):
+            return json.loads(row["counts"])
+        found = [r["status"] for r in db.all("SELECT host_id, status FROM history WHERE run_id = ?", row["id"]) if r["host_id"] in row["there"].values()]
+        return {status: found.count(status) for status in set(found)}
+    return [{**{k: v for k, v in r.items() if k != "there"}, "hosts": list(r["there"]), "counts": counts(r), "seen": bool(r["seen"]), "done": done(r),
              "playbook": r["playbook"] and json.loads(r["playbook"])} for r in rows]
 
 
-@private.post("/runs", status_code=201)
-async def start_run(body: NewRun, user: User, request: Request):
+@operating.post("/runs", status_code=201)
+async def start_run(body: NewRun, user: User, request: Request, mine: Mine):
     manager = request.app.state.manager
+    mine.check(*body.hosts)
+    if body.force and user["role"] != "admin":      # the hours are a decision of who administers
+        raise Problem(403, "not_allowed")
     if body.kind != "search" and not body.force:
         outside = manager.outside(body.hosts, time.time())
         if outside:
@@ -1101,44 +1110,85 @@ async def start_run(body: NewRun, user: User, request: Request):
     return {"id": manager.start(body.kind, body.hosts, user["name"], force=body.force)}
 
 
-@private.post("/runs/{run_id}/seen")
-async def run_seen(run_id: str, request: Request):
+@operating.post("/runs/{run_id}/seen")
+async def run_seen(run_id: str, request: Request, mine: Mine):
     """Its result is not shown in the menu any more."""
+    mine.run(request.app.state.manager.row(run_id))
     request.app.state.db.run("UPDATE runs SET seen = 1 WHERE id = ? AND status != 'running'", run_id)
 
 
-@private.get("/runs/{run_id}")
-async def get_run(run_id: str, request: Request):
-    return request.app.state.manager.state(run_id)
+@viewing.get("/runs/{run_id}")
+async def get_run(run_id: str, request: Request, mine: Mine):
+    manager = request.app.state.manager
+    return only(manager.state(run_id), mine.run(manager.row(run_id)))
 
 
-@private.post("/runs/{run_id}/stop")
-async def stop_run(run_id: str, user: User, request: Request, cut: bool = False):
+def only(state, names):
+    """A run as somebody sees it who cannot see all its hosts."""
+    hosts = [h for h in state["hosts"] if h["name"] in names]
+    return {**state, "hosts": hosts, "partial": len(hosts) < len(state["hosts"])}
+
+
+@operating.post("/runs/{run_id}/stop")
+async def stop_run(run_id: str, user: User, request: Request, mine: Mine, cut: bool = False):
+    mine.run(request.app.state.manager.row(run_id), whole=True)
     request.app.state.manager.stop(run_id, user["name"], cut)
 
 
-@private.post("/runs/{run_id}/retry")
-async def retry_run(run_id: str, body: Retry, user: User, request: Request):
-    request.app.state.manager.retry(run_id, body.hosts, user["name"])
+@operating.post("/runs/{run_id}/retry")
+async def retry_run(run_id: str, body: Retry, user: User, request: Request, mine: Mine):
+    manager = request.app.state.manager
+    saved = manager.row(run_id)
+    there = mine.run(saved)
+    names = body.hosts or [h["name"] for h in manager.state(run_id)["hosts"] if h["status"] in ("failed", "interrupted") and h["name"] in there]
+    if not set(names) <= set(there):
+        raise Problem(404, "not_found")
+    if saved["kind"] in ("update", "reboot") and user["role"] != "admin" and names:
+        outside = manager.outside([there[n] for n in names], time.time())
+        if outside:
+            raise Problem(403, "outside_hours", hosts=[r["name"] for r in outside])
+    manager.retry(run_id, names, user["name"])
 
 
-@private.get("/runs/{run_id}/output")
-async def get_output(run_id: str, host: str, step: str, request: Request, offset: int = 0):
+@viewing.get("/runs/{run_id}/output")
+async def get_output(run_id: str, host: str, step: str, request: Request, mine: Mine, offset: int = 0):
     app = request.app.state
-    if host not in json.loads(app.manager.row(run_id)["hosts"]) or \
+    if host not in mine.run(app.manager.row(run_id)) or \
             not (step in ALL_STEPS or COLUMN.match(step)) or offset < 0:
         raise Problem(404, "not_found")
     return output(app.manager.data_dir, run_id, host, step, offset)
 
 
-@private.get("/runs/{run_id}/stream")
-async def stream_run(run_id: str, request: Request):
-    manager = request.app.state.manager
-    manager.row(run_id)
+@viewing.get("/runs/{run_id}/stream")
+async def stream_run(run_id: str, request: Request, mine: Mine, user: User, session: Annotated[str | None, Cookie()] = None):
+    app, manager = request.app.state, request.app.state.manager
+    names = mine.run(manager.row(run_id))
+
+    def visible(message):
+        """The same message without the hosts this person cannot see, or nothing if it is about one of them."""
+        if "full" in message:
+            return {"full": only(message["full"], names)}
+        if "output" in message:
+            return message if message["output"][0] in names else None
+        if message.get("host") and message["host"]["name"] not in names:
+            message = {k: v for k, v in message.items() if k != "host"}
+        if "hosts" in message:
+            message = {**message, "hosts": [h for h in message["hosts"] if h["name"] in names]}
+        return message
+
+    def still():
+        """What somebody can do may change while they are looking."""
+        now = user if user["api"] else app.sessions.user(session)
+        return now and (user["api"] or (now["role"], json.loads(now["tags"])) == (user["role"], user["tags"]))
 
     async def lines():
         async with contextlib.aclosing(manager.watch(run_id)) as messages:
             async for message in messages:
+                if not still():
+                    return
+                message = visible(message)
+                if message is None:
+                    continue
                 yield f"data: {json.dumps(message, ensure_ascii=False)}\n\n" if message else ": still here\n\n"
 
     return StreamingResponse(lines(), media_type="text/event-stream",
@@ -1154,7 +1204,7 @@ def repository_of(app, repository_id):
     return row, app.manager.folder(row)
 
 
-@private.get("/repositories")
+@operating.get("/repositories")
 async def list_repositories(request: Request):
     rows = request.app.state.db.all(
         "SELECT id, name, url, branch, login, key_id, latest, approved, playbooks, needs, checked, error,"
@@ -1286,8 +1336,9 @@ async def approve_repository(repository_id: int, body: Approval, user: User, req
                 await asyncio.to_thread(repositories.remove, old)
 
 
-@private.post("/repositories/{repository_id}/run", status_code=201)
-async def run_playbook(repository_id: int, body: NewPlaybookRun, user: User, request: Request):
+@operating.post("/repositories/{repository_id}/run", status_code=201)
+async def run_playbook(repository_id: int, body: NewPlaybookRun, user: User, request: Request, mine: Mine):
+    mine.check(*body.hosts)
     app = request.app.state
     row, _ = repository_of(app, repository_id)
     return {"id": app.manager.start_playbook(row, body.playbook, body.hosts, body.check, user["name"], body.snapshot)}
@@ -1332,12 +1383,17 @@ def schedule_values(body, db):
             "next": next_time(days, body.time, body.timezone, time.time(), weeks)}
 
 
-@private.get("/schedules")
-async def list_schedules(request: Request):
-    app = request.app.state
+@viewing.get("/schedules")
+async def list_schedules(request: Request, mine: Mine):
+    app, rows = request.app.state, []
+    for row in request.app.state.db.all("SELECT * FROM schedules ORDER BY name"):
+        targets = [h["id"] for h in app.scheduler.targets(row)]
+        there = [i for i in targets if i in mine.hosts]
+        if there or not mine.tags:
+            rows.append({**row, "count": len(there), "partial": len(there) < len(targets),
+                         "hosts": json.dumps([i for i in json.loads(row["hosts"]) if i in mine.hosts or not mine.tags])})
     return [{**r, "enabled": bool(r["enabled"]), "snapshot": bool(r["snapshot"]), "days": json.loads(r["days"]), "weeks": json.loads(r["weeks"]), "hosts": json.loads(r["hosts"]),
-             "waves": json.loads(r["waves"]), "progress": json.loads(r["progress"]) if r["progress"] else None,
-             "count": len(app.scheduler.targets(r))} for r in app.db.all("SELECT * FROM schedules ORDER BY name")]
+             "waves": json.loads(r["waves"]), "progress": json.loads(r["progress"]) if r["progress"] else None} for r in rows]
 
 
 @private.post("/schedules", status_code=201)
@@ -1360,13 +1416,19 @@ async def edit_schedule(schedule_id: int, body: ScheduleBody, user: User, reques
     db.audit(user["name"], "schedule_saved", body.name)
 
 
-@private.post("/schedules/{schedule_id}/run")
-async def run_schedule(schedule_id: int, user: User, request: Request):
+def whole_schedule(app, schedule, mine):
+    if mine.tags and not {h["id"] for h in app.scheduler.targets(schedule)} <= set(mine.hosts):
+        raise Problem(403, "other_hosts")
+
+
+@operating.post("/schedules/{schedule_id}/run")
+async def run_schedule(schedule_id: int, user: User, request: Request, mine: Mine):
     """Now, besides its own times, which do not change."""
     app = request.app.state
     saved = app.db.one("SELECT * FROM schedules WHERE id = ?", schedule_id)
     if not saved:
         raise Problem(404, "not_found")
+    whole_schedule(app, saved, mine)
     if saved["progress"]:
         raise Problem(409, "waves_left")
     run_id, result = app.scheduler.start(saved, user["name"])
@@ -1377,13 +1439,14 @@ async def run_schedule(schedule_id: int, user: User, request: Request):
     return {"run": run_id, "result": result}
 
 
-@private.post("/schedules/{schedule_id}/waves")
-async def go_on_with_waves(schedule_id: int, body: WaveAction, user: User, request: Request):
+@operating.post("/schedules/{schedule_id}/waves")
+async def go_on_with_waves(schedule_id: int, body: WaveAction, user: User, request: Request, mine: Mine):
     """Start the next wave without waiting, or leave it."""
     app = request.app.state
     saved = app.db.one("SELECT * FROM schedules WHERE id = ?", schedule_id)
     if not saved or not saved["progress"]:
         raise Problem(404, "not_found")
+    whole_schedule(app, saved, mine)
     run_id = None
     if body.action == "cancel":
         app.db.update("schedules", schedule_id, progress="")
@@ -1484,7 +1547,7 @@ async def telegram_chats(body: BotToken):
     return await asyncio.to_thread(CHANNELS["telegram"].chats, token)
 
 
-@private.get("/settings")
+@viewing.get("/settings")
 async def get_settings(request: Request):
     return request.app.state.manager.settings()
 
@@ -1566,11 +1629,6 @@ async def start_update(user: User, request: Request):
     request.app.state.releases.request(user["name"])
 
 
-@private.get("/audit")
-async def get_audit(request: Request):
-    return request.app.state.db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
-
-
 @private.post("/copy")
 async def download_copy(body: Copy, user: User, request: Request):
     """With it and its password, anyone can enter every host: the account password is asked again."""
@@ -1624,12 +1682,15 @@ class Guard:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        ADDRESS.set(scope["client"][0] if scope.get("client") else "")
         headers = dict(scope["headers"])
-        if scope["method"] not in ("GET", "HEAD") and headers.get(b"x-requested-with") != b"app":
+        # A key is sent by a program, never by a browser on its own.
+        if scope["method"] not in ("GET", "HEAD") and headers.get(b"x-requested-with") != b"app" and b"authorization" not in headers:
             return await JSONResponse({"code": "forbidden"}, 403)(scope, receive, send)
         received, limit = 0, MAX_BODY
-        if UPLOADS.match(scope["path"]) and scope["app"].state.sessions.user(HTTPConnection(scope).cookies.get("session")):
-            limit = MAX_UPLOAD
+        if UPLOADS.match(scope["path"]):
+            user = scope["app"].state.sessions.user(HTTPConnection(scope).cookies.get("session"))
+            limit = MAX_UPLOAD if user and user["role"] == "admin" else limit
         setup = scope["app"].state.setup
         if scope["path"] == "/api/restore" and setup and not scope["app"].state.attempts.blocked("setup") \
                 and setup.matches(headers.get(b"x-setup-code", b"").decode("latin-1")):
@@ -1677,7 +1738,8 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
                   asyncio.create_task(app.state.manager.keep_waking()),
                   asyncio.create_task(app.state.scheduler.keep_running()),
                   asyncio.create_task(app.state.releases.keep_looking()),
-                  asyncio.create_task(app.state.advisories.keep_looking())]
+                  asyncio.create_task(app.state.advisories.keep_looking()),
+                  asyncio.create_task(app.state.forwarder.keep_sending())]
         yield
         for task in always:
             task.cancel()
@@ -1686,7 +1748,8 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
     app.state.db, app.state.vault = db, secrets
-    app.state.sessions = auth.Sessions(db)
+    app.state.sessions, app.state.api_keys = auth.Sessions(db), ApiKeys(db)
+    app.state.sso, app.state.forwarder = Sso(db, secrets), trail.Forwarder(db, PROJECT)
     app.state.attempts, app.state.attempts_wide = auth.Attempts(5), auth.Attempts(50)
     app.state.attempts_code, app.state.new_factors = auth.Attempts(10, 3600), {}
     app.state.slow_copies = asyncio.Lock()      # each one takes memory
@@ -1701,8 +1764,8 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
     app.state.proxies.trust(saved_domain(db)["proxy"])
     app.add_middleware(Guard)
     app.add_middleware(Forwarded)
-    app.include_router(public)
-    app.include_router(private)
+    for router in (public, own, viewing, operating, private):
+        app.include_router(router)
 
     @app.exception_handler(Problem)
     async def on_problem(request, error):

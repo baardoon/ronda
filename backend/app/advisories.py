@@ -173,10 +173,12 @@ class Advisories:
     def _public(cve):
         return {k: cve[k] for k in ("id", "score", "level", "summary", "epss", "exploited")}
 
-    def all(self):
+    def all(self, only=None):
         """Each vulnerability that some host still has to fix, the most urgent first."""
         cves, found, unread = self._cves(), {}, []
         for host in self.db.all("SELECT id, name, os, packages FROM hosts ORDER BY name"):
+            if only is not None and host["id"] not in only:
+                continue
             changes = self._changes(host)
             if any(p["current"] and p["name"] not in changes for p in json.loads(host["packages"] or "[]")):
                 unread.append(host["name"])

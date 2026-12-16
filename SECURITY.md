@@ -10,6 +10,11 @@ controls it controls them all. Keep it in a private network or behind a VPN.
   after a day without use.
 - An optional second factor (TOTP), with recovery codes that work once. A code cannot be
   used twice. If both are lost: `docker compose exec ronda ronda reset-second-factor USER`.
+- People only see and touch the hosts that their role and tags allow: the server checks it in each request.
+- Invitations work once, for three days, and only their hash is kept. The same for API keys, which never
+  reach the settings.
+- With the account of the company, the signature of the answer is checked, and it never opens the account of a user with a password.
+- What each person does is written down, with their address, and can be sent to another server.
 - Requests have a maximum size, and checking passwords is limited, also for strangers.
 - SSH private keys and sudo passwords are encrypted in the database and never
   sent to the browser. While a run needs them they are written to `/tmp`, which

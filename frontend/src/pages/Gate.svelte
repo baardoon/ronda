@@ -2,6 +2,8 @@
   import Logo from '../lib/Logo.svelte';
   import { api, app, loadSession, t } from '../lib/app.svelte.js';
   import { enter as touch, possible } from '../lib/passkeys.js';
+  // It came back from the service of the company without getting in.
+  const refused = $derived(app.path.startsWith('/sso/') ? t('e_' + app.path.slice(5)) : '');
   let code = $state(''), name = $state(''), password = $state(''), digits = $state(''), asked = $state(false), error = $state(''), busy = $state(false);
   async function enter(e) {
     e.preventDefault();
@@ -59,8 +61,9 @@
     <label><span>{t('password')}</span><input bind:value={password} type="password" required minlength={app.setup ? 10 : 1} autocomplete={app.setup ? 'new-password' : 'current-password'}></label>
     {#if asked}<label><span>{t('phone_code')}</span><input {@attach (node) => node.focus()} bind:value={digits} required maxlength="20" autocomplete="one-time-code" spellcheck="false"><span class="hint">{t('phone_code_hint')}</span></label>{/if}
     {#if app.setup}<p class="hint">{t('password_hint')}</p>{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error || refused}<p class="error" role="alert">{error || refused}</p>{/if}
     <div class="buttons"><button class="btn main" disabled={busy}>{app.setup ? t('create') : t('login')}</button>
+      {#if app.sso}<a class="btn" href="/api/sso/start">{t('enter_with', app.sso)}</a>{/if}
       {#if app.passkeys && possible}<button type="button" class="btn" disabled={busy} onclick={passkey}>{t('use_passkey')}</button>{/if}
       {#if app.setup}<button type="button" class="btn" disabled={busy} onclick={() => { restoring = true; error = ''; }}>{t('have_copy')}</button>{/if}</div>
   </form>

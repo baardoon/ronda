@@ -1,9 +1,9 @@
 <script>
-  import { api, app, clockTime, go, refresh, t, when, tr } from '../lib/app.svelte.js';
+  import { can, api, app, clockTime, go, refresh, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Time from '../lib/Time.svelte';
   let repositories = $state([]);
-  api('GET', '/repositories').then((r) => (repositories = r), () => {});
+  if (can('operator')) api('GET', '/repositories').then((r) => (repositories = r), () => {});
   let schedules = $state(null), form = $state(null), deleting = $state(null), error = $state('');
   const load = async () => { try { schedules = await api('GET', '/schedules'); } catch (e) { error = e.text; } };
   load();
@@ -35,7 +35,7 @@
   }
 </script>
 
-<div class="bar"><p><span>{t('schedules')}</span></p><button class="btn" onclick={() => (form ? (form = null) : edit())}>{form ? t('cancel') : t('add_schedule')}</button></div>
+<div class="bar"><p><span>{t('schedules')}</span></p>{#if can('admin')}<button class="btn" onclick={() => (form ? (form = null) : edit())}>{form ? t('cancel') : t('add_schedule')}</button>{/if}</div>
 <div class="grid">
   {#if form}
     <form class="form pad" onsubmit={(e) => { e.preventDefault(); send(form.id, fields($state.snapshot(form))); }}>
@@ -89,13 +89,13 @@
   {#if schedules && !schedules.length && !form}<p class="none">{t('no_schedules')}</p>{/if}
   {#each schedules ?? [] as s (s.id)}
     <div class="row item">
-      <button onclick={() => edit(s)}>{s.name}</button>
+      <button disabled={!can('admin')} onclick={() => edit(s)}>{s.name}</button>
       <span class="mid" title={times(s)}>{s.playbook || t('kind_' + s.kind)}, {times(s)}</span>
       <span class="mid">{t('used_by', s.count)}</span>
       <span class="mid">{s.enabled ? t('next_run', when(s.next)) : t('paused')}</span>
-      <div class="buttons"><button class="btn" onclick={() => (s.kind === 'search' || s.kind === 'report' ? now(s) : (starting = s))}>{t('run_now')}</button><button class="btn red" onclick={() => (deleting = s)}>{t('delete')}</button></div>
+      <div class="buttons">{#if can('operator') && !s.partial}<button class="btn" onclick={() => (s.kind === 'search' || s.kind === 'report' ? now(s) : (starting = s))}>{t('run_now')}</button>{/if}{#if can('admin')}<button class="btn red" onclick={() => (deleting = s)}>{t('delete')}</button>{/if}</div>
       {#if s.progress}<p class="last">{s.progress.due ? t('wave_next', s.progress.stage + 1, s.waves.length + 1, when(s.progress.due)) : t('wave_now', s.progress.stage + 1, s.waves.length + 1)}
-        {#if s.progress.due}<button class="link" onclick={() => (starting = { ...s, wave: true })}>{t('wave_go')}</button>{/if} <button class="link" onclick={() => (leaving = s)}>{t('wave_leave')}</button></p>{/if}
+        {#if can('operator') && !s.partial}{#if s.progress.due}<button class="link" onclick={() => (starting = { ...s, wave: true })}>{t('wave_go')}</button>{/if} <button class="link" onclick={() => (leaving = s)}>{t('wave_leave')}</button>{/if}</p>{/if}
       {#if s.result || s.run_id}<p class="last low">{#if s.run_id}<a href={'#/runs/' + s.run_id}>{t('last_run')}, {when(s.last)}</a>{/if} {result(s)}</p>{/if}
     </div>
   {/each}

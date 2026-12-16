@@ -1,23 +1,27 @@
 <script>
-  import { api, app, getClock, setClock, setTheme, t, theme, when, who, languages } from '../lib/app.svelte.js';
-  import { texts } from '../lib/i18n.js';
+  import { api, app, can, getClock, setClock, setTheme, t, theme, languages } from '../lib/app.svelte.js';
   import SecondFactor from '../lib/SecondFactor.svelte';
   import Passkeys from '../lib/Passkeys.svelte';
   import Backup from '../lib/Backup.svelte';
   import Domain from '../lib/Domain.svelte';
+  import ApiKeys from '../lib/ApiKeys.svelte';
+  import Company from '../lib/Company.svelte';
+  import People from '../lib/People.svelte';
+  import Trail from '../lib/Trail.svelte';
   import Updates from '../lib/Updates.svelte';
   import Notifications from '../lib/Notifications.svelte';
   let { tab = 'general' } = $props();
-  const tabs = ['general', 'notices', 'security', 'system', 'activity'];
+  const tabs = can('admin') ? ['general', 'notices', 'security', 'access', 'system', 'activity'] : ['general', 'security'];
   const at = $derived(tabs.includes(tab) ? tab : 'general');
-  let limits = $state(null), audit = $state([]), note = $state({}), chosen = $state(theme());
+  let limits = $state(null), note = $state({}), chosen = $state(theme());
   let current = $state(''), password = $state('');
   async function load() {
-    try { [limits, audit] = await Promise.all([api('GET', '/settings'), api('GET', '/audit')]); } catch (e) { note = { text: e.text }; }
+    if (!can('admin')) return;
+    try { limits = await api('GET', '/settings'); } catch (e) { note = { text: e.text }; }
   }
   load();
   async function act(where, action) {
-    try { await action(); note = { where, ok: true, text: t('saved') }; audit = await api('GET', '/audit'); } catch (e) { note = { where, text: e.text }; }
+    try { await action(); note = { where, ok: true, text: t('saved') }; } catch (e) { note = { where, text: e.text }; }
   }
   const saveLimits = (e) => { e.preventDefault(); act('runs', () => api('PUT', '/settings', $state.snapshot(limits))); };
   const savePassword = (e) => { e.preventDefault(); act('password', async () => { await api('PUT', '/password', { current, password }); current = password = ''; }); };
@@ -31,7 +35,7 @@
 </nav></div>
 {#if note.text && !note.where}<p class="none error" role="alert">{note.text}</p>{/if}
 {#if at === 'activity'}
-    <div class="grid log">{#each audit as entry (entry.id)}<p class="entry"><span class="low">{when(entry.time)}</span><span>{texts['a_' + entry.action] ? t('a_' + entry.action) : entry.action}</span><span class="mid">{who(entry.user)}{entry.target && ', ' + entry.target}</span></p>{/each}</div>
+    <Trail />
 {:else}
 <div class="page">
   <div class="set" class:pair={!app.phone}>
@@ -57,6 +61,12 @@
     {/if}
     {:else if at === 'notices'}
     <section><Notifications /></section>
+    {:else if at === 'access'}
+    <section><People /></section>
+    <section><Company /></section>
+    <section><ApiKeys /></section>
+    {:else if at === 'security' && app.external}
+    <section><h2>{app.user}</h2><p class="mid">{t('e_managed_elsewhere')}</p></section>
     {:else if at === 'security'}
     <section><form class="form" onsubmit={savePassword}>
       <h2>{t('change_password')}</h2>
@@ -88,7 +98,5 @@
   .pair>:global(section>form:has(>h2)){grid-column:1/-1;grid-template-columns:subgrid}
   .pair :global(:is(section,form)>h2){grid-column:1;grid-row:1}
   .pair>:global(section>:not(h2,form:has(>h2),dialog)),.pair>:global(section>form:has(>h2)>:not(h2)){grid-column:2}
-  .entry{display:grid;grid-template-columns:120px minmax(160px,260px) minmax(0,1fr);gap:10px;padding:8px 18px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-weight:400}
-  :global(.phone) .entry{grid-template-columns:minmax(0,1fr) auto;gap:0 10px}:global(.phone) .entry span:first-child{grid-column:2;grid-row:1}:global(.phone) .entry span:last-child{grid-column:1/-1}
   :global(.touch) .tabs a{height:40px;padding:0 12px}
 </style>

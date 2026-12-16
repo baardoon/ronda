@@ -1,6 +1,6 @@
 <script>
   // Phones have it below, where the thumb is; tablets, on a side.
-  import { app, t } from './app.svelte.js';
+  import { app, can, t } from './app.svelte.js';
   import Logo from './Logo.svelte';
   let { page, pending, running, urgent } = $props();
   const items = $derived([
@@ -18,7 +18,7 @@
       ['settings', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100', app.newer ? 1 : 0],
     ]),
     ['more', 'M5 12h.01M12 12h.01M19 12h.01', app.phone ? urgent || (app.newer ? 1 : 0) : 0],
-  ]);
+  ].filter(([name]) => can('admin') || !['integrations', 'keys'].includes(name) && (name !== 'playbooks' || can('operator'))));
   const at = $derived(items.some(([name]) => name === page) ? page : 'more');
 </script>
 

@@ -1,6 +1,6 @@
 <script>
   // What a finished run leaves: how it went, what is left to do and what changed.
-  import { app, confirmRun, duration, fullDate, t, tr, who } from './app.svelte.js';
+  import { can, app, confirmRun, duration, fullDate, t, tr, who } from './app.svelte.js';
   import Groups from './Groups.svelte';
   import Icon from './Icon.svelte';
   import Packages from './Packages.svelte';
@@ -64,7 +64,7 @@
     {/if}
     {#if reboot.length || services.length}
       <p class="sub">{t('left_to_do')}</p>
-      {#if reboot.length}<p class="plain">{t('reboot_these', reboot.map((h) => h.name).join(', '))}</p>{#if waiting.length}<p class="plain screen"><button class="btn" onclick={() => confirmRun('reboot', waiting)}>{t('reboot_now', waiting.length)}</button></p>{/if}{/if}
+      {#if reboot.length}<p class="plain">{t('reboot_these', reboot.map((h) => h.name).join(', '))}</p>{#if waiting.length && can('operator')}<p class="plain screen"><button class="btn" onclick={() => confirmRun('reboot', waiting)}>{t('reboot_now', waiting.length)}</button></p>{/if}{/if}
       {#each services as h (h.name)}<p class="plain">{h.name}. {t('restart_later', h.steps.restart.data.not_restarted.join(', '))}</p>{/each}
     {/if}
     {#if list.length}

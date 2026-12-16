@@ -1,5 +1,5 @@
 <script>
-  import { api, app, confirmRun, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
+  import { api, app, can, confirmRun, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import History from '../lib/History.svelte';
@@ -36,7 +36,7 @@
   let more = $state(false);      // on a phone they are hidden until asked for
   const host = $derived(hosts.find((h) => h.id === selected));
   const free = (h) => !h.busy;
-  const updatable = (h) => !h.is_self && !h.busy;   // the one running this is only looked at
+  const updatable = (h) => can('operator') && !h.is_self && !h.busy;   // the one running this is only looked at
   const chosen = $derived(shown.filter((h) => marked.includes(h.id) && free(h)));
   const targets = $derived(chosen.length ? chosen : shown.filter(free));
   const updates = $derived((chosen.length ? chosen : shown).filter((h) => updatable(h) && (h.packages?.length || chosen.length)));
@@ -63,12 +63,12 @@
 <div class="bar">
   <p><span>{t('hosts')}</span></p>
   <button class="btn find" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
-  <a class="btn" href="#/hosts/import">{t('import')}</a>
-  <a class="btn" href="#/hosts/new">{t('add_host')}</a>
+  {#if can('admin')}<a class="btn" href="#/hosts/import">{t('import')}</a>
+  <a class="btn" href="#/hosts/new">{t('add_host')}</a>{/if}
 </div>
 {#if !app.hosts}<p class="none">{t('loading')}</p>
 {:else if !hosts.length}
-  <div class="page"><div class="form"><p class="mid">{t('no_hosts')}</p><div class="buttons"><a class="btn main" href="#/hosts/new">{t('add_host')}</a><a class="btn" href="#/hosts/import">{t('import_hosts')}</a></div></div></div>
+  <div class="page"><div class="form">{#if !can('admin')}<p class="mid">{t('no_hosts_yours')}</p>{:else}<p class="mid">{t('no_hosts')}</p><div class="buttons"><a class="btn main" href="#/hosts/new">{t('add_host')}</a><a class="btn" href="#/hosts/import">{t('import_hosts')}</a></div>{/if}</div></div>
 {:else}
   <div class="head">
     <div class="tools">
@@ -77,11 +77,11 @@
           {#if n || list.state === key || ['all', 'with_updates', 'with_failure'].includes(key)}<button aria-pressed={list.state === key} onclick={() => (list.state = key)}>{t(key)}<span>{n}</span></button>{/if}
         {/each}
       </div>
-      <div class="buttons">
-        {#if chosen.length}<span class="mid">{t('selected_n', chosen.length)}</span><button class="btn" disabled={!chosen.some(updatable)} onclick={() => confirmRun('reboot', chosen.filter(updatable))}>{t('reboot')}</button><button class="btn" onclick={() => { tag = ''; removing = false; tagging = true; }}>{t('tags')}</button>{/if}
+      {#if can('operator')}<div class="buttons">
+        {#if chosen.length}<span class="mid">{t('selected_n', chosen.length)}</span><button class="btn" disabled={!chosen.some(updatable)} onclick={() => confirmRun('reboot', chosen.filter(updatable))}>{t('reboot')}</button>{#if can('admin')}<button class="btn" onclick={() => { tag = ''; removing = false; tagging = true; }}>{t('tags')}</button>{/if}{/if}
         <button class="btn" disabled={!targets.length} onclick={() => act(() => start('search', targets.map((h) => h.id)))}>{t('search_updates')}</button>
         <button class="btn" disabled={!updates.length} onclick={() => (asking = updates)}>{t('update')}</button>
-      </div>
+      </div>{/if}
     </div>
     <div class="filters">
       <input type="search" bind:value={list.text} placeholder={t('filter_hosts')} aria-label={t('filter_hosts')} autocomplete="off" spellcheck="false">
@@ -100,7 +100,7 @@
   <div class="work" class:wide={!host}>
     <div class="grid">
       <div class="row cols">
-        <span><input type="checkbox" aria-label={t('select_all')} checked={shown.length > 0 && shown.every((h) => marked.includes(h.id))}
+        <span><input type="checkbox" class:off={!can('operator')} aria-label={t('select_all')} checked={shown.length > 0 && shown.every((h) => marked.includes(h.id))}
           onchange={(e) => (marked = e.target.checked ? shown.map((h) => h.id) : [])}></span>
         {#each Object.keys(value) as by}<span class:extra={by === 'checked' || by === 'updated'} aria-sort={list.sort === by ? (list.down ? 'descending' : 'ascending') : undefined} role="columnheader"><button onclick={() => order(by)}>{t(by)}{#if list.sort === by}<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d={list.down ? 'M1.500 3 4.500 6 7.500 3' : 'M1.500 6 4.500 3 7.500 6'} /></svg>{/if}</button></span>{/each}
       </div>
@@ -109,7 +109,7 @@
         {#if group.length && critical}<div class="group">{t('critical')}<span>{t('critical_hint')}</span></div>{/if}
         {#each group as h (h.id)}
           <div class="row host" class:sel={h.id === selected}>
-            <span><input type="checkbox" aria-label={t('select', h.name)} checked={marked.includes(h.id)} onchange={() => toggle(h.id)}></span>
+            <span><input type="checkbox" class:off={!can('operator')} aria-label={t('select', h.name)} checked={marked.includes(h.id)} onchange={() => toggle(h.id)}></span>
             <a href="#/hosts/{h.id}"><System host={h} /><span class="name">{h.name}</span>{#each h.tags as tag}<span class="low tag">{tag}</span>{/each}</a>
             <span class="state {status(h)}"><Icon status={status(h)} />{label(h)}</span>
             <span>{#if h.packages?.length}{h.packages.length}{#if security(h)}<span class="low">, {t('security_n', security(h))}</span>{/if}{:else}<span class="low none-yet">—</span>{/if}</span>
@@ -129,26 +129,26 @@
           {#if host.is_self}<p>{t('self')}</p>{/if}
           {#if testing === host.id}<p>{t('testing')}</p>
           {:else if host.message}<p class:error={host.status === 'failed'}>{tr(host.message)}</p>{/if}
-          {#if host.waiting}<p>{t('waiting_' + host.waiting.kind)}{#if host.waiting.until} {t('waiting_until', when(host.waiting.until))}{/if} <button class="link" onclick={() => act(async () => { await api('DELETE', `/hosts/${host.id}/waiting`); await refresh(); })}>{t('cancel_it')}</button></p>{/if}
+          {#if host.waiting}<p>{t('waiting_' + host.waiting.kind)}{#if host.waiting.until} {t('waiting_until', when(host.waiting.until))}{/if} {#if can('operator')}<button class="link" onclick={() => act(async () => { await api('DELETE', `/hosts/${host.id}/waiting`); await refresh(); })}>{t('cancel_it')}</button>{/if}</p>{/if}
           {#if host.reboot}<p>{t('reboot_needed')} {#if updatable(host)}<button class="link" onclick={() => confirmRun('reboot', [host])}>{t('reboot')}</button>{/if}</p>{/if}
           {#if serious(host.risk)}<p class="error">{[host.risk.exploited && t('risk_exploited', host.risk.exploited), host.risk.critical && t('risk_critical', host.risk.critical)].filter(Boolean).join(', ')}</p>{/if}
           {#if needs(host).length}<p>{t('depends_on', needs(host).join(', '))}</p>{/if}
-          <div class="act">
+          {#if can('operator')}<div class="act">
             {#if free(host)}
               {#if host.packages?.length && updatable(host)}<button class="btn" onclick={() => (asking = [host])}>{t('update')}</button>{/if}
               <button class="btn" onclick={() => act(() => start('search', [host.id]))}>{t('search_updates')}</button>
               {#if updatable(host)}<button class="btn" onclick={() => confirmRun('reboot', [host])}>{t('reboot')}</button>{/if}
             {/if}
             <button class="btn" disabled={host.busy || testing} onclick={() => test(host)}>{t('test')}</button>
-            <a class="btn" href="#/hosts/{host.id}/edit">{t('edit')}</a>
-            <button class="btn red" disabled={host.busy} onclick={() => (deleting = true)}>{t('delete')}</button>
-          </div>
+            {#if can('admin')}<a class="btn" href="#/hosts/{host.id}/edit">{t('edit')}</a>
+            <button class="btn red" disabled={host.busy} onclick={() => (deleting = true)}>{t('delete')}</button>{/if}
+          </div>{/if}
         </div>
         <div class="body">
           {#each host.snapshots as s (s.id)}
             <div class="snap"><span>{t('snapshot_of', when(s.created))}{#if s.error}<br><span class="error">{tr(s.error)}</span>{/if}</span>
-              <button class="btn" disabled={!updatable(host)} onclick={() => (returning = s)}>{t('go_back')}</button>
-              <button class="btn" disabled={host.busy} onclick={() => (dropping = s)}>{t('delete')}</button></div>
+              {#if can('operator')}<button class="btn" disabled={!updatable(host)} onclick={() => (returning = s)}>{t('go_back')}</button>
+              <button class="btn" disabled={host.busy} onclick={() => (dropping = s)}>{t('delete')}</button>{/if}</div>
           {/each}
           {#if host.packages?.length}<p class="sub">{t('packages_n', host.packages.length)}</p>{#key host.id}<Changes {host} />{/key}
           {:else}<p class="sub">{host.packages ? t('nothing_pending') : t('not_searched')}</p>{/if}
@@ -184,7 +184,7 @@
 {/if}
 
 <style>
-  .link{text-decoration:underline}
+  .off{display:none}  .link{text-decoration:underline}
   .snap{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:8px 18px;border-bottom:1px solid var(--line)}
   .head{padding-top:10px}
   .tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;align-items:flex-start;padding-inline-start:8px}

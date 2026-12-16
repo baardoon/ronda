@@ -1,6 +1,6 @@
 <script>
   // Every one that some host can already fix, the most urgent first.
-  import { api, app, confirmRun, refresh, t, when } from '../lib/app.svelte.js';
+  import { can, api, app, confirmRun, refresh, t, when } from '../lib/app.svelte.js';
   import Cve from '../lib/Cve.svelte';
   let data = $state(null), error = $state(''), busy = $state(false), state = $state('f_all'), text = $state(''), most = $state(100);
   const load = async () => { try { data = await api('GET', '/vulnerabilities'); } catch (e) { error = e.text; } };
@@ -19,12 +19,12 @@
 </script>
 
 <div class="bar"><p><span>{t('vulnerabilities')}</span></p>
-  <button class="btn" disabled={!able.length} onclick={() => confirmRun('update', able)}>{t('update_these', able.length)}</button></div>
+  {#if can('operator')}<button class="btn" disabled={!able.length} onclick={() => confirmRun('update', able)}>{t('update_these', able.length)}</button>{/if}</div>
 {#if data}
   <div class="head">
     <div class="tabs">{#each Object.keys(filters) as key}<button aria-pressed={state === key} onclick={() => (state = key)}>{t(key)}<span>{within.filter(filters[key]).length}</span></button>{/each}</div>
     <div class="tools"><input type="search" bind:value={text} placeholder={t('filter_cves')} aria-label={t('filter_cves')} autocomplete="off" spellcheck="false">
-      <span class="low">{t('severity_seen', when(data.checked))} <button class="link" disabled={busy || data.working} onclick={look}>{busy || data.working ? t('rating') : t('look_severity')}</button></span></div>
+      <span class="low">{t('severity_seen', when(data.checked))} {#if can('operator')}<button class="link" disabled={busy || data.working} onclick={look}>{busy || data.working ? t('rating') : t('look_severity')}</button>{/if}</span></div>
     {#if data.error}<p class="error">{t('severity_error', data.error)}</p>{/if}
   </div>
 {/if}
@@ -42,7 +42,7 @@
     <div class="foot">
       {#if data.unread.length}<p>{t('cves_unread', data.unread.join(', '))}</p>{/if}
       <p>{t('cves_about')}</p>
-      <label class="check"><input type="checkbox" checked={data.check} onchange={async (e) => { try { await api('PUT', '/vulnerabilities', { check: e.target.checked }); await load(); } catch (x) { error = x.text; } }}>{t('cves_check')}</label>
+      {#if can('admin')}<label class="check"><input type="checkbox" checked={data.check} onchange={async (e) => { try { await api('PUT', '/vulnerabilities', { check: e.target.checked }); await load(); } catch (x) { error = x.text; } }}>{t('cves_check')}</label>{/if}
     </div>
   {/if}
 </div>

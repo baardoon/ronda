@@ -381,9 +381,10 @@ class Manager:
             except Exception as error:
                 log.warning("Could not delete the snapshot %s of %s: %s", snapshot["name"], snapshot["ref"], error)
 
-    async def others(self):
+    async def others(self, only=None):
         """What the platforms have that was not taken from here, only to show it; and which of ours are gone."""
         rows = self.db.all("SELECT name, integration_id, snapshot_ref FROM hosts WHERE integration_id IS NOT NULL ORDER BY name")
+        rows = [r for r in rows if only is None or r["name"] in only]
         ours = self.db.all("SELECT id, integration_id, ref, name FROM snapshots")
         providers = {}
         for number in {r["integration_id"] for r in rows}:

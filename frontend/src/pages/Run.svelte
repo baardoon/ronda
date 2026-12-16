@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { api, app, duration, go, refresh, t, when, who, tr } from '../lib/app.svelte.js';
+  import { api, can, app, duration, go, refresh, t, when, who, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import Overview from '../lib/Overview.svelte';
@@ -53,7 +53,7 @@
   }
   connect();
   // Opened once finished, the menu does not need to show it any more.
-  $effect(() => { if (run && !live && app.runs.some((r) => r.id === id && !r.seen && r.status !== 'running')) api('POST', `/runs/${id}/seen`).then(refresh).catch(() => {}); });
+  $effect(() => { if (run && !live && can('operator') && app.runs.some((r) => r.id === id && !r.seen && r.status !== 'running')) api('POST', `/runs/${id}/seen`).then(refresh).catch(() => {}); });
   const clock = setInterval(() => (now = Date.now() / 1000), 1000);
   $effect(() => () => { source.close(); clearInterval(clock); });
 
@@ -110,8 +110,8 @@
 <div class="bar">
   <p><a href="#/runs">{t('runs')}</a> / <span>{id}</span></p>
   <button class="btn find" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
-  {#if live}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>{#if meta.playbook && run.reason}<button class="btn red" onclick={() => (cutting = true)}>{t('cut_now')}</button>{/if}
-  {:else if failed.length && !meta.playbook}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
+  {#if live && can('operator') && !run.partial}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>{#if meta.playbook && run.reason}<button class="btn red" onclick={() => (cutting = true)}>{t('cut_now')}</button>{/if}
+  {:else if failed.length && !live && !meta.playbook && can('operator')}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
 </div>
 {#if !run}<p class="none" class:error>{error || t('loading')}</p>{:else}
   <div class="head">
@@ -121,6 +121,7 @@
       <span>{duration((live ? now : run.finished || run.started) - run.started)}</span><span>{when(run.started)}, {who(meta.user)}</span>
       {#if meta.playbook}<span>{meta.playbook.name}, {meta.playbook.commit.slice(0, 7)}</span>{#if meta.playbook.check}<span>{t('simulation')}</span>{/if}{/if}
       {#if lost}<span class="error">{t('offline')}</span>{/if}
+      {#if run.partial}<span>{t('partial_run')}</span>{/if}
       {#if error}<span class="error" role="alert">{error}</span>{/if}
     </div>
     <div class="progress" role="progressbar" aria-label={t('overview')} aria-valuemin="0" aria-valuemax={hosts.length} aria-valuenow={touched}>
@@ -170,8 +171,8 @@
             {#if step.data.reboot_required}<p>{t('reboot_needed')}</p>{/if}
           {/if}
           <div class="act" hidden={!retryable(host) && !snapshot && !(packages.length && ['upgrade', 'search'].includes(sel.step))}>
-            {#if retryable(host)}<button class="btn" onclick={() => retry([host.name])}>{t('retry')}</button>{/if}
-            {#if snapshot}<button class="btn red" disabled={saved.busy || saved.is_self} onclick={() => (returning = true)}>{t('go_back')}</button>{/if}
+            {#if can('operator') && retryable(host)}<button class="btn" onclick={() => retry([host.name])}>{t('retry')}</button>{/if}
+            {#if snapshot && can('operator')}<button class="btn red" disabled={saved.busy || saved.is_self} onclick={() => (returning = true)}>{t('go_back')}</button>{/if}
             {#if packages.length && ['upgrade', 'search'].includes(sel.step)}<button class="btn" onclick={() => (raw = !raw)}>{raw ? t('show_packages') : t('show_output')}</button>{/if}
           </div>
         </div>

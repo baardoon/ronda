@@ -1,5 +1,20 @@
 # Changes
 
+## 0.9.0
+
+For teams. Nothing of this has to be set up to go on as before: who already was a user is an administrator.
+
+- **People with roles**: viewer, operator and administrator, and only the hosts with some tags if you want.
+  Each one is invited with a link and chooses the password.
+- **Account of the company**: sign in with Entra ID, Google, Okta, Keycloak or any other with OpenID
+  Connect. What each one can do comes from their groups. See [People and access](docs/access.md).
+- **Second factor for everyone**, if you want to require it.
+- **Activity** with filters, with the address it was done from, and downloaded as CSV. It can be sent to a log
+  server with syslog.
+- **API keys** for other programs, with a panel summary and metrics for Prometheus. See [API](docs/api.md).
+- **Notifications** written again: the name of the host when there is only one, how many updates and how
+  many are about security, which packages, and a button in Telegram instead of a bare link.
+
 ## 0.8.0
 
 Know what is urgent:

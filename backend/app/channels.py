@@ -61,6 +61,8 @@ def post(url, payload, headers=None):
 
 # How a message looks. First the title, which says it all; then one line; then short lists.
 
+# Where there is no colour. They are letters, not drawings.
+MARKS = {"bad": "\u2715", "news": "\u25cf", "good": "\u2713"}
 COLOURS = {"bad": "#cf3434", "news": "#b07a00", "good": "#23834a"}
 
 
@@ -186,15 +188,24 @@ class Telegram:
     @classmethod
     def send(cls, config, secret, payload):
         quote = lambda text: html.escape(text, quote=False)  # noqa: E731
-        lines = [f"<b>{quote(payload['title'])}</b>",
+        title = f"{MARKS[payload['tone']]} <b>{quote(payload['title'])}</b>"
+        lines = [title,
                  *drawn(payload["lead"], payload["sections"], "\u2022", quote, lambda text: f"<b>{text}</b>")]
         lines = fitting(lines, 3700)
-        if payload["link"]:
-            lines += ["", f'<a href="{html.escape(payload["link"])}">{quote(payload["open"])}</a>']
         # Only problems make a sound.
-        cls.call(secret, "sendMessage", {"chat_id": config["chat"], "text": "\n".join(lines), "parse_mode": "HTML",
-                                         "disable_notification": payload["tone"] != "bad",
-                                         "link_preview_options": {"is_disabled": True}})
+        message = {"chat_id": config["chat"], "text": "\n".join(lines), "parse_mode": "HTML",
+                   "disable_notification": payload["tone"] != "bad", "link_preview_options": {"is_disabled": True}}
+        if not payload["link"]:
+            cls.call(secret, "sendMessage", message)
+            return
+        try:
+            cls.call(secret, "sendMessage", {**message, "reply_markup": {"inline_keyboard": [[{"text": payload["open"], "url": payload["link"]}]]}})
+        except UserError as error:
+            if "URL" not in str(error).upper():
+                raise
+            # It does not want a button to an address that only exists in this network: the title is the link.
+            linked = f'{MARKS[payload["tone"]]} <b><a href="{html.escape(payload["link"])}">{quote(payload["title"])}</a></b>'
+            cls.call(secret, "sendMessage", {**message, "text": "\n".join([linked, *lines[1:]])})
 
     @classmethod
     def chats(cls, secret):
