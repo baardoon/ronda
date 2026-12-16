@@ -19,6 +19,14 @@ from ..errors import UserError
 from ..importing import usable
 
 
+# Its proxy could not reach the node, or the node was too busy to answer.
+SLOW = (502, 503, 504, 595, 596, 599)
+
+
+class NoAnswer(UserError):
+    """It is not known whether what was asked has been done."""
+
+
 class Proxmox:
     title = "Proxmox VE"
     # What the interface asks for. "secret" is stored encrypted and never shown.
@@ -29,6 +37,7 @@ class Proxmox:
     ]
     pinned = True   # accepts the fingerprint of a certificate nobody signed
     poll = 1
+    patience = 300      # seconds without an answer, while something is being done there
 
     def __init__(self, config, secret):
         url = urllib.parse.urlsplit(config.get("url", "").strip())
@@ -57,7 +66,7 @@ class Proxmox:
         except ssl.SSLCertVerificationError:
             raise UserError("The certificate is not signed by a known authority. Confirm its fingerprint.") from None
         except (OSError, socket.gaierror) as error:
-            raise UserError(f"Cannot connect to {self.host}, port {self.port}: {error}") from None
+            raise NoAnswer(f"Cannot connect to {self.host}, port {self.port}: {error}") from None
         return connection
 
     @staticmethod
@@ -85,7 +94,7 @@ class Proxmox:
             reply = connection.getresponse()
             text = reply.read().decode(errors="replace")
         except (OSError, http.client.HTTPException) as error:
-            raise UserError(f"{self.host} does not answer: {error}") from None
+            raise NoAnswer(f"{self.host} does not answer: {error}") from None
         finally:
             connection.close()
         try:
@@ -97,15 +106,24 @@ class Proxmox:
         if reply.status >= 400:
             details = data.get("errors") or data.get("message") or reply.reason
             details = "; ".join(f"{k}: {v}" for k, v in details.items()) if isinstance(details, dict) else details
-            raise UserError(f"Error {reply.status}: {str(details).strip()}")
+            raise (NoAnswer if reply.status in SLOW else UserError)(f"Error {reply.status}: {str(details).strip()}")
         return data.get("data")
 
     def _finish(self, node, task, limit=1800):
         """Snapshots and rollbacks are tasks: the first answer only says that they started."""
         path = f"/nodes/{node}/tasks/{urllib.parse.quote(task, safe='')}/status"
         deadline = time.monotonic() + limit
+        heard = time.monotonic()
         while time.monotonic() < deadline:
-            status = self._call("GET", path)
+            try:
+                status = self._call("GET", path)
+            except NoAnswer:
+                # The task goes on there. A busy server can be a while without answering.
+                if time.monotonic() > heard + self.patience:
+                    raise
+                time.sleep(self.poll)
+                continue
+            heard = time.monotonic()
             if status["status"] == "stopped":
                 result = status.get("exitstatus", "")
                 if result != "OK" and not result.startswith("WARNINGS"):
@@ -199,11 +217,26 @@ class Proxmox:
         self._finish(node, self._call("POST", f"{path}/snapshot/{snapshot_id}/rollback"))
         # Without its memory, the guest stays off after going back. If it already was, it is started too: it is
         # checked next, and someone who goes back from a system that does not work may have turned it off.
-        if self._call("GET", path + "/status/current")["status"] != "running":
+        try:
+            self._start(node, path)
+        except UserError as error:
+            raise UserError(f"It is back at the snapshot, but it could not be started: {error}") from None
+
+    def _start(self, node, path):
+        """Without an answer it may have started or not, so its state is what counts."""
+        deadline, unsure = time.monotonic() + self.patience, False
+        while True:
             try:
+                if self._call("GET", path + "/status/current")["status"] == "running":
+                    return
                 self._finish(node, self._call("POST", path + "/status/start"))
+                return
             except UserError as error:
-                raise UserError(f"It is back at the snapshot, but it could not be started: {error}") from None
+                unsure = unsure or isinstance(error, NoAnswer)
+                # After one without an answer, the next can also be refused because the first is still going on.
+                if not unsure or time.monotonic() > deadline:
+                    raise
+            time.sleep(self.poll)
 
     def delete(self, ref, snapshot_id):
         node, path, _ = self._guest(ref)

@@ -13,7 +13,7 @@ from app import manager as manager_module
 from app.engine import Engine
 from app.errors import UserError
 from app.fleet import Workspace
-from app.integrations.proxmox import Proxmox
+from app.integrations.proxmox import NoAnswer, Proxmox
 from app.manager import ROWS
 from app.runner import StepResult
 
@@ -67,6 +67,29 @@ def test_snapshot_and_back(pve, ref):
     assert guest["snapshots"] == {}
     with pytest.raises(UserError, match="no longer exists"):
         provider.rollback(ref, "update-1")
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_a_server_that_is_slow_to_answer(pve, monkeypatch, arrives):
+    """It went back, and then it did not answer: the order to start may have arrived or not."""
+    provider, guest, real, silent = connect(pve), pve.guests[101], Proxmox._call, []
+    provider.create("101", "update-1")
+
+    def call(self, method, path, **values):
+        kind = "start" if path.endswith("/start") else "task" if "/tasks/" in path else "state" if path.endswith("/current") else ""
+        if kind and silent.count(kind) < 2:
+            silent.append(kind)
+            if kind == "start" and arrives:
+                real(self, method, path, **values)
+            raise NoAnswer("Error 596: Connection timed out")
+        return real(self, method, path, **values)
+    monkeypatch.setattr(Proxmox, "_call", call)
+    provider.rollback("101", "update-1")
+    assert guest["status"] == "running" and {"task", "state", "start"} == set(silent)
+    silent.clear()
+    monkeypatch.setattr(Proxmox, "patience", 0)         # not for ever
+    with pytest.raises(UserError, match="596"):
+        provider.rollback("101", "update-1")
 
 
 def test_what_the_platform_refuses(pve):

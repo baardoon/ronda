@@ -4,6 +4,8 @@
 
 - Going back to a snapshot turns the machine on, also if it was already off. Before, it stayed off and the
   check waited five minutes for nothing.
+- A Proxmox server that takes long to answer no longer makes a snapshot or a way back fail: what it was doing goes
+  on there, so it is asked again for up to five minutes.
 
 ## 0.9.0
 
