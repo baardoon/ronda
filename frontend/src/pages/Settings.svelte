@@ -3,6 +3,7 @@
   import { texts } from '../lib/i18n.js';
   import SecondFactor from '../lib/SecondFactor.svelte';
   import Passkeys from '../lib/Passkeys.svelte';
+  import Backup from '../lib/Backup.svelte';
   import Domain from '../lib/Domain.svelte';
   import Updates from '../lib/Updates.svelte';
   import Notifications from '../lib/Notifications.svelte';
@@ -37,6 +38,7 @@
     <section class="form"><Updates /></section>
     <section class="form"><Domain /></section>
     <section><Notifications /></section>
+    <section><Backup /></section>
     <section>
       <h2>{t('appearance')}</h2>
       <label><span>{t('language')}</span><select value={app.language} onchange={(e) => { app.language = e.target.value; api('PUT', '/profile', { language: app.language }).catch(() => {}); }}>

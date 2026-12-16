@@ -16,6 +16,8 @@
     <path d="M7 1.5 13 12.5H1z" /><path d="M7 5.5v3.2m0 1.2v1" />
   {:else if status === 'skipped' || status === 'not_started' || status === 'stopped'}
     <path d="M4 7h6" />
+  {:else if status === 'offline'}
+    <path d="M7 1.5v5M4 3.3a5 5 0 1 0 6 0" />
   {:else if status === 'reverted'}
     <path d="M5.5 3 3 5.5 5.5 8M3.4 5.5H8a3 3 0 0 1 0 6H6" />
   {:else}

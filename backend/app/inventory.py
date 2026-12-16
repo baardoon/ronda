@@ -12,6 +12,7 @@ from .errors import UserError
 BIN = Path(sys.executable).parent
 # --limit gives a meaning to other characters, so a host could become several.
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+JUMP = re.compile(r"proxy(jump|command)|(^|\s)-J", re.I)     # reached through another machine
 SECRET = re.compile(r"pass(word|wd|phrase)?$|secret|token|_key$", re.I)
 
 
@@ -27,6 +28,8 @@ class Host:
     auto_rollback: bool = False
     backup: str = ""                # command that must work before updating
     provider: object = None         # instead of the one in the settings
+    often_off: bool = False         # not answering is normal, not a failure
+    server: tuple = ()              # address and port, to know whether it answers
     restore: dict | None = None     # snapshot to return to, when that is what the run does
 
 
@@ -80,6 +83,8 @@ def parse_inventory(names, variables):
             auto_rollback=_true(v.get("update_auto_rollback")),
             backup=str(v.get("update_backup") or "").strip(),
             critical=_true(v.get("update_critical")),
+            often_off=_true(v.get("update_often_off")) and not JUMP.search(route),   # it cannot be known
+            server=(str(v.get("ansible_host", name)), int(v.get("ansible_port", 22))),
             is_self=local or _true(v.get("update_self")),
             # The same private address can exist behind two jump hosts.
             address=f"{v.get('ansible_host', name)}:{v.get('ansible_port', 22)} {route}".strip(),

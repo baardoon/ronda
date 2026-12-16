@@ -1,5 +1,6 @@
 <script>
-  import { api, app, loadSession, refresh, t, when } from './lib/app.svelte.js';
+  import { api, app, loadSession, refresh, t } from './lib/app.svelte.js';
+  import Activity from './lib/Activity.svelte';
   import Logo from './lib/Logo.svelte';
   import Palette from './lib/Palette.svelte';
   import TouchNav from './lib/TouchNav.svelte';
@@ -15,6 +16,7 @@
   import Runs from './pages/Runs.svelte';
   import Schedules from './pages/Schedules.svelte';
   import Settings from './pages/Settings.svelte';
+  import Snapshots from './pages/Snapshots.svelte';
 
   let palette = $state(false), error = $state('');
   const parts = $derived(app.path.split('/').slice(1));
@@ -27,7 +29,8 @@
   }
   begin();
   // Runs update their own page at once; this keeps the counters and lists honest.
-  setInterval(() => app.user && !document.hidden && refresh().catch(() => {}), 10000);
+  let beat = 0;
+  setInterval(() => { if (app.user && !document.hidden && (running || ++beat % 4 === 0)) refresh().catch(() => {}); }, 2500);
 
   $effect(() => { document.title = app.project && app.project[0].toUpperCase() + app.project.slice(1); });
   $effect(() => { document.documentElement.lang = app.language; });
@@ -54,18 +57,14 @@
       <b><Logo size={48} busy={running > 0} />{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
+      <a href="#/snapshots" aria-current={at('snapshots')}>{t('snapshots')}</a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
       <a href="#/playbooks" aria-current={at('playbooks')}>{t('playbooks')}</a>
       <a href="#/policies" aria-current={at('policies')}>{t('policies')}</a>
       <a href="#/integrations" aria-current={at('integrations')}>{t('integrations')}</a>
       <a href="#/keys" aria-current={at('keys')}>{t('keys')}</a>
       <a href="#/settings" aria-current={at('settings')}>{t('settings')}<i class="alert">{app.newer ? 1 : ''}</i></a>
-      {#if app.runs.length}
-        <small>{t('recent')}</small>
-        {#each app.runs.slice(0, 5) as run (run.id)}
-          <a class="past" href="#/runs/{run.id}"><span>{run.playbook?.path ?? t('kind_' + run.kind)}</span><i>{when(run.started).split(',')[0]}</i></a>
-        {/each}
-      {/if}
+      <Activity />
       <button class="end" onclick={logout}>{t('logout')}<i>{app.user}</i></button>
       <p class="about">V: {app.version}<a href="{app.url}/blob/main/LICENSE" target="_blank" rel="noreferrer">{t('license', app.license)}</a></p>
     </nav>{/if}
@@ -75,6 +74,7 @@
       {:else if parts[0] === 'runs'}<Runs />
       {:else if parts[0] === 'keys'}<Keys />
       {:else if parts[0] === 'schedules'}<Schedules />
+      {:else if parts[0] === 'snapshots'}<Snapshots />
       {:else if parts[0] === 'playbooks'}<Playbooks />
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />

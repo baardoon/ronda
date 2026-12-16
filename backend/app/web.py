@@ -6,11 +6,13 @@ import logging
 import os
 import re
 import sqlite3
+import tempfile
 import time
 import uuid
 from importlib.metadata import packages_distributions, version
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import unquote
 from zoneinfo import available_timezones
 
 import segno
@@ -22,7 +24,7 @@ from starlette.requests import HTTPConnection
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import AfterValidator, Base64Bytes, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, fleet, notify, passkeys, repositories, vault
+from . import auth, copies, fleet, notify, passkeys, repositories, vault
 from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
@@ -163,6 +165,7 @@ class HostBody(Body):
     host_key: Annotated[str, Field(max_length=2000), must(fleet.HOST_KEY.match)]
     critical: bool = False
     is_self: bool = False
+    often_off: bool = False
     tags: list[Tag] = Field([], max_length=20)
     checks: list[Annotated[dict, must(fleet.valid_check)]] = Field([], max_length=20)
     policy_id: int | None = None                              # None: the default one
@@ -171,12 +174,28 @@ class HostBody(Body):
     backup: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000), must(str.isprintable)] = ""
 
 
+class SnapshotNote(Body):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200), must(str.isprintable)] = ""
+    keep: bool = False
+
+
+class NewSnapshot(SnapshotNote):
+    host_id: int
+
+
+class Copy(Body):
+    password: str = Field(max_length=256)                    # of the account
+    secret: str = Field(min_length=12, max_length=256)       # of the file
+
+
 class PolicyBody(Body):
     name: Text
     security_only: bool = False
     exclude: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9*?][A-Za-z0-9.+*?-]*$", max_length=100)]] = \
         Field([], max_length=100)
     snapshot: Literal["available", "always", "never"] = "available"
+    snapshot_days: Annotated[int, Field(ge=0, le=365)] | None = None      # None: what Settings says. 0: never deleted
+    snapshot_max: int = Field(0, ge=0, le=100)                            # 0: no limit
     auto_rollback: bool = False
     reboot: Literal["never", "needed", "always"] = "never"
     removals: Literal["allow", "stop"] = "allow"
@@ -383,6 +402,29 @@ async def setup(body: Setup, request: Request, response: Response):
     user_id = app.db.insert("users", name=body.name, password=hashed, language=body.language, created=time.time())
     app.db.audit(body.name, "setup")
     open_session(request, response, user_id)
+
+
+@public.post("/restore")
+async def restore(request: Request):
+    """Instead of the first user: the copy of another installation, which is the body."""
+    app = request.app.state
+    if not app.setup:
+        raise Problem(409, "already_set_up")
+    if app.attempts.blocked("setup"):
+        raise Problem(429, "too_many_attempts")
+    if not app.setup.matches(unquote(request.headers.get("x-setup-code", ""))):
+        app.attempts.failed("setup")
+        raise Problem(403, "wrong_code")
+    data = await request.body()
+    with tempfile.TemporaryDirectory(prefix="restore-") as folder:
+        async with app.slow_copies:
+            await asyncio.to_thread(copies.unpack, data, unquote(request.headers.get("x-copy-password", "")), folder)
+        if not app.setup:  # meanwhile, someone has created the user
+            raise Problem(409, "already_set_up")
+        copies.install(folder, app.manager.data_dir, app.db, app.vault)
+    app.setup = None
+    app.proxies.trust(saved_domain(app.db)["proxy"])
+    app.db.audit("system", "restored")
 
 
 def second_factor(app, user, code):
@@ -615,7 +657,8 @@ def public_host(row, busy):
     for name in ("tags", "checks", "packages", "left_out"):
         row[name] = json.loads(row[name]) if row[name] else ([] if name != "packages" else None)
     row["os"] = json.loads(row["os"])
-    for name in ("critical", "is_self", "reboot"):
+    row["waiting"] = json.loads(row["waiting"]) if row["waiting"] else None
+    for name in ("critical", "is_self", "reboot", "often_off"):
         row[name] = bool(row[name])
     return row
 
@@ -706,8 +749,29 @@ async def edit_host(host_id: int, body: HostBody, user: User, request: Request):
     if moved and row["sudo_password"] and body.sudo_password is None:
         raise Problem(400, "sudo_password_again")
     again = {"os": "{}"} if body.system != row["system"] else {}
+    if row["waiting"] and not body.often_off:
+        again["waiting"] = ""
     app.db.update("hosts", host_id, **host_values(body, app), **again)
     app.db.audit(user["name"], "host_edited", body.name)
+
+
+@private.get("/hosts/{host_id}/history")
+async def host_history(host_id: int, request: Request, before: float | None = None):
+    rows = request.app.state.db.all(
+        "SELECT run_id, time, kind, status, message, packages FROM history WHERE host_id = ? AND time < ? ORDER BY time DESC LIMIT 20",
+        host_id, before or 1e12)
+    return [{**r, "packages": json.loads(r["packages"])} for r in rows]
+
+
+@private.delete("/hosts/{host_id}/waiting")
+async def forget_waiting(host_id: int, user: User, request: Request):
+    """What was left for when it is on again."""
+    db = request.app.state.db
+    row = db.one("SELECT name FROM hosts WHERE id = ?", host_id)
+    if not row:
+        raise Problem(404, "not_found")
+    db.update("hosts", host_id, waiting="")
+    db.audit(user["name"], "waiting_cancelled", row["name"])
 
 
 @private.delete("/hosts/{host_id}")
@@ -852,6 +916,34 @@ async def list_guests(integration_id: int, request: Request):
 
 # Snapshots
 
+@private.get("/snapshots")
+async def list_snapshots(request: Request):
+    manager = request.app.state.manager
+    busy = manager.busy_hosts()
+    names = ("id", "name", "host_id", "host", "integration", "ref", "run_id", "kind", "created", "expires", "note", "error", "days", "most")
+    return [{**{n: s[n] for n in names}, "keep": bool(s["keep"]), "busy": s["host"] in busy,
+             "usable": bool(s["usable"]) and not s["is_self"]} for s in manager.snapshots()]
+
+
+@private.get("/snapshots/others")
+async def other_snapshots(request: Request):
+    return await request.app.state.manager.others()
+
+
+@private.post("/snapshots", status_code=201)
+async def take_snapshot(body: NewSnapshot, user: User, request: Request):
+    return {"id": await request.app.state.manager.create_snapshot(body.host_id, body.note, body.keep, user["name"])}
+
+
+@private.put("/snapshots/{snapshot_id}")
+async def edit_snapshot(snapshot_id: int, body: SnapshotNote, user: User, request: Request):
+    app = request.app.state
+    row = snapshot_of(app, snapshot_id)
+    app.db.update("snapshots", snapshot_id, keep=int(body.keep), note=body.note)
+    if bool(row["keep"]) != body.keep:
+        app.db.audit(user["name"], "snapshot_kept" if body.keep else "snapshot_released", row["name"])
+
+
 def snapshot_of(app, snapshot_id):
     row = app.db.one("SELECT * FROM snapshots WHERE id = ?", snapshot_id)
     if not row:
@@ -886,13 +978,24 @@ async def delete_snapshot(snapshot_id: int, user: User, request: Request):
 async def list_runs(request: Request, before: float | None = None):
     rows = request.app.state.db.all("SELECT * FROM runs WHERE started < ? ORDER BY started DESC, id DESC LIMIT 50",
                                     before or 1e12)
-    return [{**r, "hosts": list(json.loads(r["hosts"])), "counts": json.loads(r["counts"]),
+    active = request.app.state.manager.active
+
+    def done(run_id):
+        hosts = active[run_id].run.state.hosts.values() if run_id in active else ()
+        return sum(h.status not in ("waiting", "running") for h in hosts)
+    return [{**r, "hosts": list(json.loads(r["hosts"])), "counts": json.loads(r["counts"]), "seen": bool(r["seen"]), "done": done(r["id"]),
              "playbook": r["playbook"] and json.loads(r["playbook"])} for r in rows]
 
 
 @private.post("/runs", status_code=201)
 async def start_run(body: NewRun, user: User, request: Request):
     return {"id": request.app.state.manager.start(body.kind, body.hosts, user["name"])}
+
+
+@private.post("/runs/{run_id}/seen")
+async def run_seen(run_id: str, request: Request):
+    """Its result is not shown in the menu any more."""
+    request.app.state.db.run("UPDATE runs SET seen = 1 WHERE id = ? AND status != 'running'", run_id)
 
 
 @private.get("/runs/{run_id}")
@@ -1329,6 +1432,18 @@ async def get_audit(request: Request):
     return request.app.state.db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
 
 
+@private.post("/copy")
+async def download_copy(body: Copy, user: User, request: Request):
+    """With it and its password, anyone can enter every host: the account password is asked again."""
+    app = request.app.state
+    await confirm_password(app, user, body.password)
+    async with app.slow_copies:
+        made = await asyncio.to_thread(copies.make, app.manager.data_dir, app.vault.path, body.secret)
+    app.db.audit(user["name"], "copy_downloaded")
+    return Response(made, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{PROJECT}-{time.strftime("%Y-%m-%d")}.copy"'})
+
+
 MAX_BODY = 1_000_000
 MAX_UPLOAD = 20_000_000     # files of a person who has signed in
 UPLOADS = re.compile(r"^/api/repositories/(upload|\d+/files)$")
@@ -1376,6 +1491,10 @@ class Guard:
         received, limit = 0, MAX_BODY
         if UPLOADS.match(scope["path"]) and scope["app"].state.sessions.user(HTTPConnection(scope).cookies.get("session")):
             limit = MAX_UPLOAD
+        setup = scope["app"].state.setup
+        if scope["path"] == "/api/restore" and setup and not scope["app"].state.attempts.blocked("setup") \
+                and setup.matches(headers.get(b"x-setup-code", b"").decode("latin-1")):
+            limit = copies.LIMIT
 
         async def receive_some():
             """Before knowing who it is, nobody can fill the memory."""
@@ -1414,7 +1533,9 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
         if app.state.setup:
             log.info("First start. Code to create the user: %s", app.state.setup.value)
         app.state.manager.recover()
+        app.state.manager.fill_history()
         always = [asyncio.create_task(app.state.manager.keep_expiring()),
+                  asyncio.create_task(app.state.manager.keep_waking()),
                   asyncio.create_task(app.state.scheduler.keep_running()),
                   asyncio.create_task(app.state.releases.keep_looking())]
         yield
@@ -1428,6 +1549,7 @@ def create_app(data_dir, key_file=None, frontend=FRONTEND, run_step=None, truste
     app.state.sessions = auth.Sessions(db)
     app.state.attempts, app.state.attempts_wide = auth.Attempts(5), auth.Attempts(50)
     app.state.attempts_code, app.state.new_factors = auth.Attempts(10, 3600), {}
+    app.state.slow_copies = asyncio.Lock()      # each one takes memory
     app.state.challenges = passkeys.Challenges()
     app.state.setup = None if db.one("SELECT 1 FROM users") else auth.SetupCode()
     app.state.manager = manager = Manager(db, secrets, data_dir, run_step)

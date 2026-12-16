@@ -115,6 +115,20 @@ MIGRATIONS = [
     ALTER TABLE schedules ADD COLUMN parallel INTEGER;
     ALTER TABLE schedules ADD COLUMN max_failures INTEGER;
     """,
+    """
+    ALTER TABLE snapshots ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE snapshots ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE policies ADD COLUMN snapshot_days INTEGER;
+    ALTER TABLE policies ADD COLUMN snapshot_max INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE hosts ADD COLUMN often_off INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE hosts ADD COLUMN waiting TEXT NOT NULL DEFAULT '';
+    ALTER TABLE runs ADD COLUMN seen INTEGER NOT NULL DEFAULT 0;
+    UPDATE runs SET seen = 1;
+    CREATE TABLE history (
+      host_id INTEGER NOT NULL REFERENCES hosts ON DELETE CASCADE, run_id TEXT NOT NULL, time REAL NOT NULL,
+      kind TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, packages TEXT NOT NULL,
+      PRIMARY KEY (host_id, run_id));
+    """,
 ]
 
 
@@ -126,9 +140,12 @@ class Database:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.thread = None
+        self.open()
+
+    def open(self):
         self.path.touch(mode=0o600)
         self.connection = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
-        self.thread = None
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA foreign_keys=ON")
@@ -185,3 +202,11 @@ class Database:
 
     def close(self):
         self.connection.close()
+
+    def replace(self, path):
+        """Go on with the database of a copy."""
+        self.close()
+        for end in ("-wal", "-shm"):
+            self.path.with_name(self.path.name + end).unlink(missing_ok=True)
+        self.path.write_bytes(Path(path).read_bytes())
+        self.open()

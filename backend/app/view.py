@@ -7,7 +7,7 @@ TITLES = {"check_before": "Check", "search": "Search", "backup": "Backup", "snap
           "upgrade": "Upgrade", "restart": "Restart", "check_after": "Verify", "rollback": "Go back"}
 # The symbol alone is enough: colour only reinforces it.
 SYMBOLS = {"waiting": "·", "running": "▸", "ok": "✓", "changed": "●", "skipped": "–",
-           "failed": "✗", "interrupted": "!", "not_started": "–", "reverted": "↶"}
+           "failed": "✗", "interrupted": "!", "not_started": "–", "reverted": "↶", "offline": "○"}
 COLOURS = {"running": "33", "ok": "32", "changed": "32", "failed": "31", "interrupted": "31"}
 RUN = {"running": "Running", "ok": "Finished", "failed": "Finished with failures",
        "stopped": "Stopped", "halted": "Stopped after too many failures in a row",
@@ -44,7 +44,7 @@ def matrix(state, now, colour=False):
                     text += " " + duration(seconds)
                 text = text.ljust(12)
                 line += f"\033[{COLOURS[status]}m{text}\033[0m" if colour and status in COLOURS else text
-            if host.status in ("not_started", "reverted", "interrupted", "skipped"):
+            if host.status in ("not_started", "reverted", "interrupted", "skipped", "offline"):
                 line += host.status.replace("_", " ")
             lines.append(line.rstrip())
     return lines

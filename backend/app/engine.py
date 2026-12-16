@@ -6,12 +6,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from .errors import UserError
+from .fleet import answers
 from .runner import AnsibleStep, StepResult
 from .snapshots import get_provider
 from .state import DONE, RETRYABLE, BACKUP, ROLLBACK, STEPS
 from .store import Busy, Redactor, Run, host_lock, new_run_id
 
 LOOKING = {"check_before", "search"}
+OFF = object()   # instead of the reason of a failure
 
 
 class Engine:
@@ -131,6 +133,9 @@ class Engine:
                 failure = await self._steps(name)
         except Busy as error:
             failure = str(error)
+        if failure is OFF:     # neither a failure nor a success
+            self.run.emit("host_finished", host=name, status="offline", message="")
+            return
         steps = self.run.state.hosts[name].steps
         undone = failure is not None and ROLLBACK in steps and steps[ROLLBACK].status == "changed"
         status = "reverted" if undone else "failed" if failure is not None else \
@@ -163,13 +168,22 @@ class Engine:
             except Exception as error:  # a bug or a provider must not affect other hosts
                 text = str(error) if isinstance(error, UserError) else f"{type(error).__name__}: {error}"
                 result = StepResult("failed", text)
+            off = step == "check_before" and result.unreachable and host.often_off and not await self._answers(host)
+            if off:
+                result = StepResult("skipped", "It does not answer: it must be off.")
             self.run.emit("step_finished", host=name, step=step, status=result.status,
                           seconds=round(time.monotonic() - begin, 1),
                           message=result.message, data=result.data)
+            if off:
+                return OFF
             if result.status == "failed":
                 failure = result.message if failure is None else \
                     f"{failure} It could not go back on its own either: {result.message}"
         return failure
+
+    async def _answers(self, host):
+        """Refusing the key, or being another machine, is still a failure."""
+        return await asyncio.get_running_loop().run_in_executor(self._pool, answers, *host.server)
 
     def _can_undo(self, name):
         """Only what an update broke, and only with a snapshot taken by this run."""

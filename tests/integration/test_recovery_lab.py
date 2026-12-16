@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import docker
 from fake_pve import TOKEN, Backend, FakePVE
-from test_lab import APK, GOOD, INVENTORY, RPM, changed_inventory, cli, events, installed, served, steps  # noqa: F401
+from test_lab import APK, GOOD, INVENTORY, RPM, changed_inventory, cli, events, installed, results, served, steps  # noqa: F401
 
 PLATFORMS = [{"id": "absent", "name": "Absent", "package": "not-there"}, {"id": "lab", "name": "Lab product", "package": "lab-app"}]
 GUESTS = {101: "debian-root", 102: "ubuntu-broken"}
@@ -126,3 +126,11 @@ def test_services_left_alone_and_cleaning(cli, fresh, tmp_path, host):  # noqa: 
     fresh(host)
     cli("run", "-l", host, *changed_inventory(tmp_path, update_restart_exclude_more=["lab-*"]))
     assert installed(host) == "2.0 2.0" and served(host) != ("2.0", "2.0")
+
+
+def test_a_host_that_is_off(cli, fresh, tmp_path):  # noqa: F811
+    off = changed_inventory(tmp_path, GOOD[0], ansible_port=9, update_often_off=True)
+    cli("run", "-l", GOOD[0], *off)
+    assert results(cli.data) == {GOOD[0]: "offline"}
+    cli("run", "-l", GOOD[0], *changed_inventory(tmp_path, GOOD[0], ansible_port=9), code=1)
+    assert results(cli.data) == {GOOD[0]: "failed"}

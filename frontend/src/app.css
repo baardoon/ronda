@@ -24,9 +24,7 @@ h2{font-size:15px;font-weight:600}
 .nav a,.nav button{padding:5px 8px;border-radius:5px;color:var(--mid);display:flex;justify-content:space-between;gap:8px}
 .nav a:hover,.nav button:hover{background:var(--hover)}
 .nav a[aria-current]{background:var(--sel);color:var(--ink)}
-.nav small{font-size:13px;color:var(--low);padding:18px 8px 5px}
 .nav i{font-style:normal;color:var(--low);white-space:nowrap}
-.nav .past span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nav .end{margin-top:auto}
 .nav .about{display:flex;justify-content:space-between;padding:6px 8px 2px;color:var(--low);font-weight:400}
 .nav .about a{padding:0;color:inherit}.nav .about a:hover{background:none;text-decoration:underline}
@@ -64,7 +62,7 @@ kbd{font:inherit;color:var(--low);margin-inline-start:6px}
 .low{color:var(--low)}.mid{color:var(--mid)}
 .state{display:inline-flex;align-items:center;gap:7px}
 .ok>svg,.changed>svg{color:var(--ok)}.failed>svg,.interrupted>svg{color:var(--bad)}.running>svg{color:var(--run)}
-.waiting>svg,.skipped>svg,.not_started>svg,.unknown>svg,.stopped>svg{color:var(--low)}.halted>svg{color:var(--bad)}
+.waiting>svg,.offline>svg,.skipped>svg,.not_started>svg,.unknown>svg,.stopped>svg{color:var(--low)}.halted>svg{color:var(--bad)}
 
 .det{border-inline-start:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
 .dh{padding:16px 18px 12px}

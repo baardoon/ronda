@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 from pathlib import Path
@@ -76,6 +77,15 @@ def scan(address, port):
     raise UserError(f"There is no SSH server answering at {address}, port {port}.")
 
 
+def answers(address, port, seconds=5):
+    """Blocking. Whether there is anything at all there: it says nothing of whether it can be entered."""
+    try:
+        socket.create_connection((address, port), seconds).close()
+        return True
+    except OSError:
+        return False
+
+
 class _Dumper(yaml.SafeDumper):
     pass
 
@@ -140,7 +150,8 @@ class Workspace:
                                        secrets={password} if len(password) >= 4 else set(),
                                        snapshot=row["snapshot"], snapshot_ref=row["snapshot_ref"], backup=row["backup"],
                                        auto_rollback=bool(row["auto_rollback"]), provider=row.get("provider"),
-                                       restore=row.get("restore")))
+                                       restore=row.get("restore"), often_off=bool(row["often_off"]),
+                                       server=(row["address"], row["port"])))
             self._write(self.dir / "known_hosts", "".join(known))
             self.inventory = self.dir / "inventory.yml"
             inventory = {"hosts": hosts}

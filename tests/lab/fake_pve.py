@@ -10,6 +10,7 @@ import json
 import re
 import ssl
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -134,7 +135,7 @@ class FakePVE:
 
             def snapshot():
                 self.backend.snapshot(vmid, name)
-                taken[name] = {"name": name, "description": values.get("description", "")}
+                taken[name] = {"name": name, "description": values.get("description", ""), "snaptime": int(time.time())}
             return self.task(snapshot)
         match = re.fullmatch(r"/snapshot/([\w-]+)(/rollback)?", rest)
         if match and match[1] in taken:

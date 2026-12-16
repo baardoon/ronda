@@ -8,7 +8,14 @@
     ['runs', 'M8 5v14l11-7z', running],
     ['schedules', 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 0],
     ['playbooks', 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6', 0],
-    ['more', 'M5 12h.01M12 12h.01M19 12h.01', app.newer ? 1 : 0],
+    ...(app.phone ? [] : [
+      ['snapshots', 'M4 7h3l2-2h6l2 2h3v12H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 0],
+      ['policies', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', 0],
+      ['integrations', 'M9 4v5M15 4v5M6 9h12v3a6 6 0 0 1-12 0zM12 18v3', 0],
+      ['keys', 'M8 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h9v3M17 12v3', 0],
+      ['settings', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100', app.newer ? 1 : 0],
+    ]),
+    ['more', 'M5 12h.01M12 12h.01M19 12h.01', app.phone && app.newer ? 1 : 0],
   ]);
   const at = $derived(items.some(([name]) => name === page) ? page : 'more');
 </script>
@@ -18,7 +25,7 @@
   {#each items as [name, shape, count]}
     <a href="#/{name}" aria-current={at === name ? 'page' : undefined}>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 2.6 : 1.7} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={shape} /></svg>
-      <span>{t({ more: 'menu', schedules: 'schedules_short' }[name] ?? name)}</span>{#if count}<i class:alert={name === 'more'}>{count}</i>{/if}
+      <span>{t({ more: 'menu', schedules: 'schedules_short', integrations: 'integrations_short', keys: 'keys_short' }[name] ?? name)}</span>{#if count}<i class:alert={name === 'more' || name === 'settings'}>{count}</i>{/if}
     </a>
   {/each}
 </nav>
@@ -32,7 +39,8 @@
   i{position:absolute;top:5px;left:calc(50% + 7px);min-width:18px;padding:0 5px;border-radius:9px;background:var(--ink);color:var(--bg);font:600 11px/18px "Inter Variable",sans-serif;text-align:center}
   .alert{background:var(--bad)}
   :global(.phone) .touchnav{order:2;border-top:1px solid var(--line);padding:0 4px env(safe-area-inset-bottom)}
-  :global(.touch:not(.phone)) .touchnav{flex-direction:column;width:92px;gap:6px;padding:env(safe-area-inset-top) 6px 8px env(safe-area-inset-left);overflow:auto}
-  :global(.touch:not(.phone)) a{flex:none;min-height:60px;border-radius:8px}
+  :global(.touch:not(.phone)) .touchnav{flex-direction:column;width:96px;gap:2px;padding:env(safe-area-inset-top) 8px 8px max(8px,env(safe-area-inset-left));overflow:auto}
+  :global(.touch:not(.phone)) a{flex:none;min-height:54px;border-radius:8px}
   :global(.touch:not(.phone)) a[aria-current]{background:var(--sel)}
+  @media(max-height:700px){:global(.touch:not(.phone)) a{min-height:42px}:global(.touch:not(.phone)) a svg{width:20px;height:20px}:global(.touch:not(.phone)) .brand{padding:6px 0 8px}}
 </style>

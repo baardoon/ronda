@@ -38,17 +38,21 @@ export function tr(text) {
   return text;
 }
 
-export async function api(method, path, body) {
+// `file`: true to receive one; with one as the body, its headers.
+export async function api(method, path, body, file = false) {
   let reply;
+  const more = body instanceof Blob ? { body, headers: { 'X-Requested-With': 'app', ...file } } : {};
   try {
     reply = await fetch('/api' + path, {
       method,
       headers: { 'X-Requested-With': 'app', ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body && JSON.stringify(body),
+      ...more,
     });
   } catch {
     throw { code: 'offline', text: t('e_offline') };
   }
+  if (file === true && reply.ok) return reply.blob();
   const data = await reply.json().catch(() => null);
   if (reply.ok) return data;
   if (reply.status === 401) app.user = null;

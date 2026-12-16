@@ -29,6 +29,9 @@ class Provider(Protocol):
     def rollback(self, ref: str, snapshot_id: str) -> None:
         """Return to the snapshot, and leave it running if it was."""
 
+    def snapshots(self, ref: str) -> list[dict]:
+        """All it has, also the ones of others: name, created (a time, or None) and detail."""
+
     def delete(self, ref: str, snapshot_id: str) -> None:
         """Nothing to do if it no longer exists."""
 

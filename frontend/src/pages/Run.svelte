@@ -18,7 +18,7 @@
   const failed = $derived(hosts.filter((h) => ['failed', 'interrupted'].includes(h.status)));
   const live = $derived(run?.status === 'running');
   const filters = { all: () => true, tab_running: (h) => h.status === 'running', with_failure: (h) => ['failed', 'interrupted', 'reverted'].includes(h.status),
-    tab_waiting: (h) => h.status === 'waiting', tab_done: (h) => ['ok', 'changed', 'skipped'].includes(h.status) };
+    tab_waiting: (h) => h.status === 'waiting', tab_done: (h) => ['ok', 'changed', 'skipped', 'offline'].includes(h.status) };
   const shown = $derived(hosts.filter(filters[filter]));
   const host = $derived(hosts.find((h) => h.name === sel?.host));
   const step = $derived(host?.steps[sel.step]);
@@ -50,6 +50,8 @@
     };
   }
   connect();
+  // Opened once finished, the menu does not need to show it any more.
+  $effect(() => { if (run && !live && app.runs.some((r) => r.id === id && !r.seen && r.status !== 'running')) api('POST', `/runs/${id}/seen`).then(refresh).catch(() => {}); });
   const clock = setInterval(() => (now = Date.now() / 1000), 1000);
   $effect(() => () => { source.close(); clearInterval(clock); });
 

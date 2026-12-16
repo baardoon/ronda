@@ -1,5 +1,6 @@
 """Runs started from the web: what is in progress, and what is written down at the end."""
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -8,7 +9,7 @@ import time
 from .config import load_settings
 from .engine import Engine
 from .errors import UserError
-from .fleet import Workspace
+from .fleet import Workspace, answers
 from .integrations import PROVIDERS
 from .playbook_run import PlaybookRun
 from .repositories import export
@@ -27,7 +28,7 @@ WINDOWS_TIMEOUT = 4 * 3600
 LIMITS = {"parallel": (1, 50), "max_consecutive_failures": (0, 1000), "step_timeout": (60, 86400),
           "snapshot_days": (0, 365)}   # 0: never deleted
 ROWS = """SELECT hosts.*, keys.private, security_only, exclude, snapshot, auto_rollback, policies.reboot AS reboot_policy,
-  removals, restart_services, keep_services, clean, min_free_mb, check_seconds
+  policies.snapshot_days, snapshot_max, removals, restart_services, keep_services, clean, min_free_mb, check_seconds
   FROM hosts JOIN keys ON keys.id = key_id JOIN policies ON policies.id = coalesce(policy_id, 1)"""
 
 
@@ -105,6 +106,11 @@ class Manager:
             steps = tuple(s for s in steps if s != "snapshot")
         run_id = self._launch(rows, lambda settings, workspace: Engine.start(
             settings, workspace.hosts, steps=steps, run_step=self.run_step), own=limits)
+        self.active[run_id].until = until
+        if not snapshot:
+            for row in rows:     # what it was waiting for is being done
+                if row["waiting"] and kind in ("update", json.loads(row["waiting"])["kind"]):
+                    self.db.update("hosts", row["id"], waiting="")
         if until:
             timer = asyncio.get_running_loop().call_later(max(0, until - time.time()), self.active[run_id].stop, "window")
             self.active[run_id].run.listeners.append(lambda event, state: event["type"] == "run_finished" and timer.cancel())
@@ -221,7 +227,7 @@ class Manager:
         counts = {}
         for host in run.state.hosts.values():
             counts[host.status] = counts.get(host.status, 0) + 1
-        self.db.update("runs", run.id, status=run.state.status, counts=json.dumps(counts),
+        self.db.update("runs", run.id, status=run.state.status, counts=json.dumps(counts), seen=0,
                        finished=run.state.finished or time.time())
         if self.notifier:
             saved = self.row(run.id)
@@ -268,11 +274,44 @@ class Manager:
         finally:
             self.working.discard(name)
 
+    async def create_snapshot(self, host_id, note, keep, user):
+        """One asked for by a person, apart from the updates."""
+        row = self._rows([host_id])[0]
+        if not row["provider"]:
+            raise UserError("This host has no snapshots: choose where they are taken when editing it.")
+        self.working.add(row["name"])
+        try:
+            name = await asyncio.to_thread(row["provider"].create, row["snapshot_ref"], f"manual-{time.strftime('%Y%m%d-%H%M%S')}")
+            number = self.db.insert("snapshots", integration_id=row["integration_id"], ref=row["snapshot_ref"], name=name,
+                                    host_id=host_id, run_id="", created=time.time(), note=note, keep=int(keep))
+        finally:
+            self.working.discard(row["name"])
+        self.db.audit(user, "snapshot_taken", f"{row['name']}: {name}")
+        return number
+
+    def snapshots(self):
+        """All of them, the newest first, with when and why each one will be deleted."""
+        general, counted = self.settings()["snapshot_days"], {}
+        rows = self.db.all(
+            "SELECT s.*, h.name AS host, h.status AS host_status, p.snapshot_days AS days, coalesce(p.snapshot_max, 0) AS most,"
+            " i.name AS integration, r.kind, h.integration_id = s.integration_id AND h.snapshot_ref = s.ref AS usable, h.is_self"
+            " FROM snapshots s JOIN integrations i ON i.id = s.integration_id LEFT JOIN runs r ON r.id = s.run_id"
+            " LEFT JOIN hosts h ON h.id = s.host_id LEFT JOIN policies p ON p.id = coalesce(h.policy_id, 1) AND h.id"
+            " ORDER BY s.created DESC, s.id DESC")
+        for row in rows:
+            days = general if row["days"] is None else row["days"]
+            row["expires"] = row["created"] + days * 86400 if days and not row["keep"] else None
+            if row["host_id"] and not row["keep"]:
+                counted[row["host_id"]] = counted.get(row["host_id"], 0) + 1
+                # With a host that is failing, the old ones may be what it needs.
+                if row["most"] and counted[row["host_id"]] > row["most"] and row["host_status"] != "failed":
+                    row["expires"] = 0
+        return rows
+
     async def expire(self):
-        days = self.settings()["snapshot_days"]
-        if not days:
-            return
-        for snapshot in self.db.all("SELECT * FROM snapshots WHERE created < ?", time.time() - days * 86400):
+        for snapshot in self.snapshots():
+            if snapshot["expires"] is None or snapshot["expires"] > time.time():
+                continue
             try:
                 await self.delete_snapshot(snapshot)
                 self.db.audit("system", "snapshot_expired", snapshot["name"])
@@ -280,6 +319,32 @@ class Manager:
                 pass  # next time
             except Exception as error:
                 log.warning("Could not delete the snapshot %s of %s: %s", snapshot["name"], snapshot["ref"], error)
+
+    async def others(self):
+        """What the platforms have that was not taken from here, only to show it; and which of ours are gone."""
+        rows = self.db.all("SELECT name, integration_id, snapshot_ref FROM hosts WHERE integration_id IS NOT NULL ORDER BY name")
+        ours = self.db.all("SELECT id, integration_id, ref, name FROM snapshots")
+        providers = {}
+        for number in {r["integration_id"] for r in rows}:
+            with contextlib.suppress(UserError):
+                providers[number] = self.provider(number)
+        slots = asyncio.Semaphore(4)
+
+        async def look(row):
+            async with slots:
+                try:
+                    return await asyncio.to_thread(providers[row["integration_id"]].snapshots, row["snapshot_ref"]), ""
+                except Exception as error:
+                    return None, str(error) if isinstance(error, UserError) else type(error).__name__
+        found, gone, errors = [], [], {}
+        for row, (there, error) in zip(rows, await asyncio.gather(*map(look, rows))):
+            if error:
+                errors[row["name"]] = error
+                continue
+            mine = {s["name"]: s["id"] for s in ours if (s["integration_id"], s["ref"]) == (row["integration_id"], row["snapshot_ref"])}
+            found += [{"host": row["name"], **s} for s in there if s["name"] not in mine]
+            gone += [number for name, number in mine.items() if name not in {s["name"] for s in there}]
+        return {"others": found, "gone": gone, "errors": errors}
 
     async def keep_expiring(self, every=3600):
         while True:
@@ -289,10 +354,60 @@ class Manager:
                 log.exception("Could not delete old snapshots")
             await asyncio.sleep(every)
 
+    async def wake(self):
+        """What was left for when a host was on again. Only those that answer are visited."""
+        rows = [r for r in self.db.all("SELECT id, name, address, port, waiting FROM hosts WHERE waiting != ''")]
+        groups = {}
+        for row in rows:
+            left = json.loads(row["waiting"])
+            if left["until"] and left["until"] < time.time():   # its time is over: the next one
+                self.db.update("hosts", row["id"], waiting="")
+            elif row["name"] not in self.busy_hosts() and await asyncio.to_thread(answers, row["address"], row["port"], 2):
+                groups.setdefault((left["kind"], left["user"], left["until"]), []).append(row["id"])
+        for (kind, user, until), ids in groups.items():
+            try:
+                self.start(kind, ids, user, until=until)
+            except UserError as error:
+                log.warning("Could not start what was left for later: %s", error)
+
+    async def keep_waking(self, every=60):
+        while True:
+            await asyncio.sleep(every)
+            try:
+                await self.wake()
+            except Exception:
+                log.exception("Could not look for the hosts that were off")
+
+    def _write_history(self, run_id, host, saved):
+        steps = host.steps
+        done = "upgrade" in steps and steps["upgrade"].status == "changed" and \
+            not (ROLLBACK in steps and "restored" in steps[ROLLBACK].data)
+        self.db.run("INSERT OR REPLACE INTO history SELECT id, ?, ?, ?, ?, ?, ? FROM hosts WHERE id = ?",
+                    run_id, max([s.started for s in steps.values()] or [0]) or time.time(), saved["kind"], host.status, host.message,
+                    json.dumps(steps["search"].data.get("packages", []) if done else []), json.loads(saved["hosts"])[host.name])
+
+    def fill_history(self, most=200):
+        """Once, with the runs from before it was kept."""
+        if self.db.one("SELECT 1 FROM history"):
+            return
+        for row in self.db.all("SELECT * FROM runs WHERE status != 'running' ORDER BY started DESC LIMIT ?", most):
+            try:
+                for host in open_run(self.data_dir, row["id"]).state.hosts.values():
+                    if host.status not in ("skipped", "not_started", "waiting"):
+                        self._write_history(row["id"], host, row)
+            except Exception as error:     # its files may have been deleted
+                log.info("Run %s is not in the history: %s", row["id"], error)
+
     def _update_host(self, run_id, host):
         """What the list of hosts shows comes from the last time each one was visited."""
-        saved = self.db.one("SELECT hosts FROM runs WHERE id = ?", run_id)
-        if not saved or host.status in ("skipped", "not_started") or "search" not in host.steps:
+        saved = self.db.one("SELECT hosts, kind FROM runs WHERE id = ?", run_id)
+        if not saved or host.status in ("skipped", "not_started"):
+            return
+        self._write_history(run_id, host, saved)
+        if "search" not in host.steps:
+            return
+        if host.status == "offline":
+            self._leave_for_later(run_id, json.loads(saved["hosts"])[host.name], saved["kind"])
             return
         values = {"status": "failed" if host.status in ("failed", "reverted") else "ok", "message": host.message}
         search, before = host.steps["search"], host.steps.get("check_before")
@@ -310,6 +425,14 @@ class Manager:
         if restart and restart.status in ("ok", "changed") and not undone:
             values["reboot"] = int(bool(restart.data.get("reboot_required")))
         self.db.update("hosts", json.loads(saved["hosts"])[host.name], **values)
+
+    def _leave_for_later(self, run_id, host_id, kind):
+        row, until = self.db.one("SELECT waiting FROM hosts WHERE id = ?", host_id), getattr(self.active.get(run_id), "until", None)
+        values = {"status": "offline", "message": ""}
+        if row and not (row["waiting"] and json.loads(row["waiting"])["kind"] == "update") and kind in ("search", "update"):
+            user = self.row(run_id)["user"]
+            values["waiting"] = json.dumps({"kind": kind, "user": user, "since": time.time(), "until": until})
+        self.db.update("hosts", host_id, **values)
 
     def recover(self):
         """After a restart: runs cut short are marked, and their hosts checked again.

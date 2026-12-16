@@ -115,6 +115,13 @@ PHRASES = [   # English, Spanish, French. The most specific first.
     ("The Windows Update service is disabled.", "El servicio Windows Update está desactivado.", "Le service Windows Update est désactivé."),
     ("Containers cannot be checked on Windows.", "En Windows no se pueden comprobar contenedores.", "Les conteneurs ne peuvent pas être vérifiés sous Windows."),
     ("The update would remove: {0}.", "La actualización borraría: {0}.", "La mise à jour supprimerait : {0}."),
+    ("It does not answer: it must be off.", "No responde: debe de estar apagado.", "Elle ne répond pas : elle doit être éteinte."),
+    ("The copy is too large: remove playbook repositories that are not used.", "La copia es demasiado grande: elimina los repositorios de playbooks que no uses.", "La copie est trop volumineuse : supprimez les dépôts de playbooks inutilisés."),
+    ("That file is not a copy of this application.", "Ese archivo no es una copia de esta aplicación.", "Ce fichier n'est pas une copie de cette application."),
+    ("The password of the copy is wrong, or the file is damaged.", "La contraseña de la copia no es correcta, o el archivo está dañado.", "Le mot de passe de la copie est incorrect, ou le fichier est endommagé."),
+    ("The copy was made by a newer version: install that one first.", "La copia es de una versión más nueva: instala antes esa versión.", "La copie vient d'une version plus récente : installez d'abord celle-là."),
+    ("The master key cannot be written: {0}.", "No se puede escribir la clave maestra: {0}.", "La clé maîtresse ne peut pas être écrite : {0}."),
+    ("This host has no snapshots: choose where they are taken when editing it.", "Este equipo no tiene snapshots: elige dónde se hacen al editarlo.", "Cette machine n'a pas de snapshots : choisissez où les prendre en la modifiant."),
 ]
 PATTERNS = [(re.compile(re.sub(r"\\\{\d\\\}", "(.*?)", re.escape(english)), re.S), others) for english, *others in PHRASES]
 

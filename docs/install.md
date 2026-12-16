@@ -93,6 +93,13 @@ first: an older version cannot read a newer database.
 
 ## Back it up and restore it
 
+From the web: **Settings, Copy of this application** downloads one encrypted file with the hosts, SSH keys,
+policies, schedules, settings and users. To restore it, install the application again and, on the first screen,
+choose **I have a copy**. Stop the previous installation first: both would run the same schedules.
+The output of past runs is not included.
+
+With the files, to keep everything:
+
 In the folder of the installation. Stop it, so that the copy is whole:
 
 ```sh

@@ -142,8 +142,13 @@ class Proxmox:
             return name   # a previous attempt of the same run was cut short after taking it
         memory = {"vmstate": 0} if guest["type"] == "qemu" else {}
         self._finish(node, self._call("POST", path + "/snapshot", snapname=name,
-                                      description="Taken before an update", **memory))
+                                      description="Taken by hand" if name.startswith("manual-") else "Taken before an update", **memory))
         return name
+
+    def snapshots(self, ref):
+        _, path, _ = self._guest(ref)
+        return [{"name": s["name"], "created": s.get("snaptime"), "detail": (s.get("description") or "").strip()[:200]}
+                for s in self._call("GET", path + "/snapshot") if s["name"] != "current"]
 
     def rollback(self, ref, snapshot_id):
         node, path, guest = self._guest(ref)

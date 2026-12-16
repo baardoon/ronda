@@ -17,7 +17,7 @@ TEXTS = {
         "search": "Search for updates", "update": "Update", "rollback": "Go back to snapshot",
         "problems": "{0} of {1} hosts with problems", "pending": "{0} packages pending on {1} hosts",
         "changed": "{0} of {1} hosts updated", "altered": "changes on {0} of {1} hosts", "ok": "all well on {0} hosts", "more": "and {0} more",
-        "unfinished": "a run did not finish", "window": "the time was over, {0} hosts left for the next one", "left": "Not started", "done": "Updated", "open": "Open", "test": "It works: this is how messages will arrive", "not_started": "{0} did not start",
+        "unfinished": "a run did not finish", "window": "the time was over, {0} hosts left for the next one", "left": "Not started", "done": "Updated", "open": "Open", "test": "It works: this is how messages will arrive", "not_started": "{0} did not start", "offline": "Off: left for when they are on", "all_off": "{0} hosts are off",
         "missed": "The application was off at that time.", "busy": "All its hosts were in another run.",
         "no_hosts": "It has no hosts.", "error": "Internal error: see the log of the application.",
         "new_version": "version {0} is available", "updated": "updated to version {0}", "update_failed": "could not be updated to version {0}",
@@ -28,7 +28,7 @@ TEXTS = {
         "search": "Buscar actualizaciones", "update": "Actualizar", "rollback": "Volver al snapshot",
         "problems": "{0} de {1} equipos con problemas", "pending": "{0} paquetes pendientes en {1} equipos",
         "changed": "{0} de {1} equipos actualizados", "altered": "cambios en {0} de {1} equipos", "ok": "todo bien en {0} equipos", "more": "y {0} más",
-        "unfinished": "una ejecución no ha terminado", "window": "se acabó el horario, quedan {0} equipos para la próxima", "left": "Sin empezar", "done": "Actualizados", "open": "Abrir", "test": "Funciona: así llegarán los avisos", "not_started": "{0} no se ha iniciado",
+        "unfinished": "una ejecución no ha terminado", "window": "se acabó el horario, quedan {0} equipos para la próxima", "left": "Sin empezar", "done": "Actualizados", "open": "Abrir", "test": "Funciona: así llegarán los avisos", "not_started": "{0} no se ha iniciado", "offline": "Apagados: queda para cuando se enciendan", "all_off": "{0} equipos están apagados",
         "missed": "La aplicación estaba apagada a esa hora.", "busy": "Todos sus equipos estaban en otra ejecución.",
         "no_hosts": "No tiene equipos.", "error": "Error interno: mira el registro de la aplicación.",
         "new_version": "está disponible la versión {0}", "updated": "actualizada a la versión {0}", "update_failed": "no se ha podido actualizar a la versión {0}",
@@ -39,7 +39,7 @@ TEXTS = {
         "search": "Rechercher des mises à jour", "update": "Mettre à jour", "rollback": "Revenir au snapshot",
         "problems": "{0} machines sur {1} avec des problèmes", "pending": "{0} paquets en attente sur {1} machines",
         "changed": "{0} machines sur {1} mises à jour", "altered": "changements sur {0} machines sur {1}", "ok": "tout va bien sur {0} machines", "more": "et {0} de plus",
-        "unfinished": "une exécution n'est pas allée au bout", "window": "l'horaire est terminé, il reste {0} machines pour la prochaine fois", "left": "Non commencées", "done": "Mises à jour", "open": "Ouvrir", "test": "Cela fonctionne : voici comment arriveront les messages", "not_started": "{0} n'a pas démarré",
+        "unfinished": "une exécution n'est pas allée au bout", "window": "l'horaire est terminé, il reste {0} machines pour la prochaine fois", "left": "Non commencées", "done": "Mises à jour", "open": "Ouvrir", "test": "Cela fonctionne : voici comment arriveront les messages", "not_started": "{0} n'a pas démarré", "offline": "Éteintes : ce sera fait à leur démarrage", "all_off": "{0} machines sont éteintes",
         "missed": "L'application était arrêtée à cette heure-là.", "busy": "Toutes ses machines étaient dans une autre exécution.",
         "no_hosts": "Aucune machine.", "error": "Erreur interne : voir le journal de l'application.",
         "new_version": "la version {0} est disponible", "updated": "mise à jour vers la version {0}", "update_failed": "la mise à jour vers la version {0} a échoué",
@@ -72,6 +72,7 @@ def describe(state, kind, user, language):
     bad = [h for h in hosts if h.status in ("failed", "interrupted", "reverted")]
     left = [h for h in hosts if h.status == "not_started"]
     changed = [h for h in hosts if h.status == "changed"]
+    off = [h for h in hosts if h.status == "offline"]
     found = {h.name: h.steps["search"].data.get("packages") for h in hosts if "search" in h.steps}
     pending = {name: packages for name, packages in found.items() if packages} if kind == "search" else {}
     reboot = [h for h in hosts if "restart" in h.steps and h.steps["restart"].data.get("reboot_required")]
@@ -85,11 +86,14 @@ def describe(state, kind, user, language):
         level, title = "changes", text["pending"].format(sum(map(len, pending.values())), len(pending))
     elif changed and kind != "search":
         level, title = "changes", text["altered" if kind == "playbook" else "changed"].format(len(changed), len(hosts))
+    elif len(off) == len(hosts):
+        level, title = "always", text["all_off"].format(len(off))
     else:
-        level, title = "always", text["ok"].format(len(hosts))
+        level, title = "always", text["ok"].format(len(hosts) - len(off))
     sections = [
         ("r_failed", [(h.name, translate(h.message or h.status, language)) for h in bad]),
         ("left", [(h.name, "") for h in left]),
+        ("offline", [(h.name, "") for h in off]),
         ("r_pending", [(name, counted(packages, language)) for name, packages in pending.items()]),
         ("done", [(h.name, "") for h in changed] if kind != "search" else []),
         ("r_reboot", [(h.name, "") for h in reboot])]

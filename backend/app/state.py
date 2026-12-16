@@ -4,7 +4,7 @@ The engine and the replay of a saved run share apply(), so what is on disk
 always explains what was on screen.
 
   step: waiting -> running -> ok | changed | skipped | failed | interrupted
-  host: waiting -> running -> ok | changed | failed | interrupted | reverted
+  host: waiting -> running -> ok | changed | failed | interrupted | reverted | offline
         waiting -> skipped | not_started
   run:  running -> ok | failed | stopped | halted | interrupted
 """

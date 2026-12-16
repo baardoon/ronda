@@ -1,5 +1,19 @@
 # Changes
 
+## 0.7.3
+
+- **Snapshots**, a page of its own: all of them, when each one will be deleted, notes, deleting several
+  at once, taking one by hand, and keeping the ones that matter. It also shows the ones that were not
+  taken from here, which are never touched.
+- Policies say how many days and how many snapshots are kept for each host.
+- **Hosts that are often off**: not answering is no longer a failure. The search or the update is left
+  for when they are on again.
+- **History** of each host: what was updated, and when.
+- **Copy of the application**: one encrypted file, in Settings, to restore it in a new installation.
+- The menu no longer lists the recent runs: only the one in progress, and those that failed until
+  they are opened.
+- In a small window, the menu shows all the pages, and the mark of the current one is in its place.
+
 ## 0.7.2
 
 - Starting a run shows what is happening in general, beside the hosts. One is only opened when you

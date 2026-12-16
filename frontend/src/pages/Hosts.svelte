@@ -2,6 +2,7 @@
   import { api, app, go, refresh, start, t, when, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
+  import History from '../lib/History.svelte';
   import System from '../lib/System.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
@@ -27,8 +28,8 @@
   const exposed = $derived((asking ?? []).filter((h) => !h.integration_id || snapshots(h) === 'never').map((h) => h.name));
   const warning = $derived([exposed.length && t('no_way_back', exposed.join(', ')), unchecked.length && t('no_checks', unchecked.join(', '))].filter(Boolean).join(' '));
 
-  const status = (h) => (h.busy ? 'running' : h.status === 'failed' ? 'failed' : h.packages?.length ? 'waiting' : h.status);
-  const label = (h) => h.busy ? t('s_running') : h.status === 'failed' ? t('s_failed') : h.packages == null ? t(h.status === 'ok' ? 's_ok' : 'unknown')
+  const status = (h) => (h.busy ? 'running' : h.status === 'failed' || h.status === 'offline' ? h.status : h.packages?.length ? 'waiting' : h.status);
+  const label = (h) => h.busy ? t('s_running') : h.status === 'failed' ? t('s_failed') : h.status === 'offline' ? t(h.waiting ? 'off_waiting' : 's_offline') : h.packages == null ? t(h.status === 'ok' ? 's_ok' : 'unknown')
     : h.packages.length ? t('with_updates') : t('up_to_date');
   const security = (h) => h.packages?.filter((p) => p.security).length;
   async function act(action) { error = ''; try { await action(); } catch (e) { error = e.text; } }
@@ -95,6 +96,7 @@
           {#if host.is_self}<p>{t('self')}</p>{/if}
           {#if testing === host.id}<p>{t('testing')}</p>
           {:else if host.message}<p class:error={host.status === 'failed'}>{tr(host.message)}</p>{/if}
+          {#if host.waiting}<p>{t('waiting_' + host.waiting.kind)}{#if host.waiting.until} {t('waiting_until', when(host.waiting.until))}{/if} <button class="link" onclick={() => act(async () => { await api('DELETE', `/hosts/${host.id}/waiting`); await refresh(); })}>{t('cancel_it')}</button></p>{/if}
           {#if host.reboot}<p>{t('reboot_needed')}</p>{/if}
           <div class="act">
             {#if free(host)}
@@ -115,6 +117,7 @@
           {#if host.packages?.length}<p class="sub">{t('packages_n', host.packages.length)}</p><Packages packages={host.packages} />
           {:else}<p class="sub">{host.packages ? t('nothing_pending') : t('not_searched')}</p>{/if}
           {#if host.left_out.length}<p class="sub">{t('left_out', host.left_out.join(', '))}</p>{/if}
+          {#key host.id}<History {host} />{/key}
         </div>
       </section>
     {/if}
@@ -144,15 +147,16 @@
 {/if}
 
 <style>
+  .link{text-decoration:underline}
   .snap{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:8px 18px;border-bottom:1px solid var(--line)}
   .head{padding-top:10px}
   .tools{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;align-items:flex-start;padding-inline-start:8px}
   .tools .buttons{padding-bottom:8px}
-  .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(134px,1fr) minmax(100px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
+  .row{grid-template-columns:28px minmax(110px,1.6fr) minmax(156px,1fr) minmax(100px,1fr) minmax(0,.8fr) minmax(0,.8fr)}
   .row>span:first-child{text-overflow:clip;padding:0}
   .tag{margin-inline-start:8px}.name{margin-inline-start:9px;overflow:hidden;text-overflow:ellipsis}.os{display:flex;align-items:center;gap:7px}
   .row a{align-self:stretch;display:flex;align-items:center}
-  :global(.touch) .row{grid-template-columns:44px minmax(110px,1.6fr) minmax(130px,1fr) minmax(90px,1fr) minmax(0,.8fr)}
+  :global(.touch) .row{grid-template-columns:44px minmax(110px,1.6fr) minmax(170px,1fr) minmax(90px,1fr) minmax(0,.8fr)}
   :global(.touch) .row>span:last-child{display:none}
   :global(.touch) .row>span:first-child{display:grid;align-items:center}
   :global(.touch) .row a{font-weight:500}

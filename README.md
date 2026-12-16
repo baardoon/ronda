@@ -83,6 +83,9 @@ because going back also loses the data written since the snapshot. They can also
 an update that would remove packages, leave some services without restarting, and clean
 up afterwards.
 
+**Snapshots** shows all of them, when each one will be deleted, and the ones that were
+not taken from here. One can be taken by hand, and the important ones can be kept.
+
 ## On its own
 
 **Schedules** search or update on the days and at the time you choose, for all the
@@ -162,6 +165,7 @@ Set them in the inventory, for a host or a group. Defaults are in
 | `update_snapshot_ref` | How the platform calls the host. Default: its name |
 | `update_auto_rollback` | Go back if the update fails. **Undoes data too.** Default: no |
 | `update_critical` | Goes at the end, one at a time, in inventory order |
+| `update_often_off` | If it does not answer, it is off, not failing. Default: no |
 | `update_self` | The machine running this tool, or its hypervisor: searched, never updated |
 | `update_min_free_mb` | Free space required, per path |
 | `update_restart_services` | Always restarted after an upgrade |

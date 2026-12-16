@@ -6,7 +6,7 @@
   let { id = null } = $props();
   let keys = $state([]), error = $state(''), busy = $state(''), found = $state(null), failed = $state('');
   let savedId = $state(id), hadPassword = $state(false), savedKey = $state('');
-  let host = $state({ system: 'linux', icon: '', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
+  let host = $state({ system: 'linux', icon: '', name: '', address: '', port: 22, user: 'root', key_id: null, host_key: '', critical: false, is_self: false, often_off: false, checks: [], policy_id: null, integration_id: null, snapshot_ref: '', backup: '' });
   let policies = $state([]), integrations = $state([]), guests = $state([]);
   let tags = $state(''), sudo = $state(''), removeSudo = $state(false), accepted = $state(false);
 
@@ -166,6 +166,8 @@ icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;
       <label><span>{t('tags')}</span><input bind:value={tags} autocomplete="off"><span class="hint">{t('tags_hint')}</span></label>
       <label class="check"><input type="checkbox" bind:checked={host.critical}>{t('is_critical')}</label>
       <label class="check"><input type="checkbox" bind:checked={host.is_self}>{t('is_self')}</label>
+      <label class="check"><input type="checkbox" bind:checked={host.often_off}>{t('often_off')}</label>
+      {#if host.often_off}<p class="hint">{t('often_off_hint')}</p>{/if}
     </section>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if failed}<p class="error" role="alert">{t('saved_failed')} {failed}</p>{/if}

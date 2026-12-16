@@ -14,7 +14,7 @@ class Vault:
     def __init__(self, path, may_create):
         """`may_create`: only when there is nothing encrypted yet. A lost key must be
         noticed, not replaced by a new one that opens nothing."""
-        path = Path(path)
+        self.path = path = Path(path)
         if not path.exists():
             if not may_create:
                 raise UserError(f"The master key is missing: {path}. Without it, the saved keys cannot be read.")
@@ -25,6 +25,15 @@ class Vault:
             self.fernet = Fernet(path.read_bytes().strip())
         except ValueError:
             raise UserError(f"{path} is not a valid master key.") from None
+
+    def replace(self, key):
+        """The one of a copy that is being restored."""
+        fernet = Fernet(key.strip())
+        try:
+            self.path.write_bytes(key)
+        except OSError as error:
+            raise UserError(f"The master key cannot be written: {error.strerror}.") from None
+        self.fernet = fernet
 
     def encrypt(self, text):
         return self.fernet.encrypt(text.encode()) if text else None

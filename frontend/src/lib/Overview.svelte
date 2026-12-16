@@ -5,6 +5,7 @@
   let { run, hosts, now, title, stepOf, onopen } = $props();
   const running = $derived(hosts.filter((h) => h.status === 'running'));
   const failed = $derived(hosts.filter((h) => ['failed', 'interrupted', 'reverted'].includes(h.status)));
+  const off = $derived(hosts.filter((h) => h.status === 'offline').map((h) => h.name));
   const waiting = $derived(hosts.filter((h) => h.status === 'waiting'));
   const changed = $derived(hosts.filter((h) => h.status === 'changed').length);
   const reboot = $derived(hosts.filter((h) => h.steps.restart?.data.reboot_required).map((h) => h.name));
@@ -33,6 +34,7 @@
       {/each}
     {/if}
     {#if waiting.length}<p class="sub">{t('tab_waiting')}</p><p class="plain mid">{waiting.map((h) => h.name).join(', ')}</p>{/if}
+    {#if off.length}<p class="sub">{t('off_group')}</p><p class="plain mid">{off.join(', ')}</p>{/if}
     {#if reboot.length}<p class="sub">{t('needs_reboot')}</p><p class="plain mid">{reboot.join(', ')}</p>{/if}
     {#if last.length}
       <p class="sub">{t('last_steps')}</p>
