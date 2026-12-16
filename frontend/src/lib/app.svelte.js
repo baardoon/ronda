@@ -75,6 +75,9 @@ export const can = (role) => roles.indexOf(app.role) >= roles.indexOf(role);
 export async function refresh() {
   [app.hosts, app.runs] = await Promise.all([api('GET', '/hosts'), api('GET', '/runs')]);
 }
+// Of the hosts of a run: the ones it left waiting for a reboot, and those of them that can be rebooted now, as it may be an old run.
+export const toReboot = (hosts) => hosts.filter((h) => h.steps.reboot?.data.reboot_required ?? h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required);
+export const canReboot = (hosts) => { const names = toReboot(hosts).map((h) => h.name); return can('operator') ? (app.hosts ?? []).filter((h) => h.reboot && !h.busy && !h.is_self && names.includes(h.name)) : []; };
 // `force`: outside the hours of the policies too. Nobody gets there without being asked.
 export async function start(kind, hosts, force = false) {
   let id;

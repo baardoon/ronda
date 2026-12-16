@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { api, can, app, duration, go, refresh, t, when, who, tr } from '../lib/app.svelte.js';
+  import { api, can, canReboot, confirmRun, app, duration, go, refresh, t, when, who, tr } from '../lib/app.svelte.js';
   import Dialog from '../lib/Dialog.svelte';
   import Icon from '../lib/Icon.svelte';
   import Overview from '../lib/Overview.svelte';
@@ -27,6 +27,9 @@
   // The way back is offered next to what failed, not only in the page of the host.
   const saved = $derived(app.hosts?.find((h) => h.name === sel?.host));
   const snapshot = $derived(!live && saved?.snapshots.find((s) => s.run_id === id));
+  // Offered at the top too: at the end of a run, what is open may be a host and not the summary.
+  const rebooting = $derived(live ? [] : canReboot(hosts));
+  const rebootable = $derived(rebooting.find((h) => h.name === sel?.host));
   const packages = $derived(host?.steps.search?.data.packages ?? []);
   const listed = $derived(['upgrade', 'search'].includes(sel?.step) && packages.length > 0 && !raw);
 
@@ -112,6 +115,7 @@
   <button class="btn find" onclick={onfind}>{t('find')}<kbd>Ctrl K</kbd></button>
   {#if live && can('operator') && !run.partial}<button class="btn" disabled={!!run.reason} onclick={stop}>{t('stop')}</button>{#if meta.playbook && run.reason}<button class="btn red" onclick={() => (cutting = true)}>{t('cut_now')}</button>{/if}
   {:else if failed.length && !live && !meta.playbook && can('operator')}<button class="btn" onclick={() => retry([])}>{t('retry_failed')}</button>{/if}
+  {#if rebooting.length}<button class="btn" onclick={() => confirmRun('reboot', rebooting)}>{rebooting.length === 1 ? t('reboot') : t('reboot_now', rebooting.length)}</button>{/if}
 </div>
 {#if !run}<p class="none" class:error>{error || t('loading')}</p>{:else}
   <div class="head">
@@ -168,10 +172,11 @@
             <p>{step.data.restarted.length ? t('restarted', step.data.restarted.join(', ')) : step.data.rebooted ? '' : t('nothing_restarted')}</p>
             {#if step.data.rebooted}<p>{t('rebooted')}</p>{/if}
             {#if step.data.not_restarted.length}<p>{t('restart_later', step.data.not_restarted.join(', '))}</p>{/if}
-            {#if step.data.reboot_required}<p>{t('reboot_needed')}</p>{/if}
           {/if}
-          <div class="act" hidden={!retryable(host) && !snapshot && !(packages.length && ['upgrade', 'search'].includes(sel.step))}>
+          {#if rebootable || (sel.step === 'restart' && step.data.reboot_required)}<p>{t('reboot_needed')}</p>{/if}
+          <div class="act" hidden={!retryable(host) && !snapshot && !rebootable && !(packages.length && ['upgrade', 'search'].includes(sel.step))}>
             {#if can('operator') && retryable(host)}<button class="btn" onclick={() => retry([host.name])}>{t('retry')}</button>{/if}
+            {#if rebootable}<button class="btn" onclick={() => confirmRun('reboot', [rebootable])}>{t('reboot')}</button>{/if}
             {#if snapshot && can('operator')}<button class="btn red" disabled={saved.busy || saved.is_self} onclick={() => (returning = true)}>{t('go_back')}</button>{/if}
             {#if packages.length && ['upgrade', 'search'].includes(sel.step)}<button class="btn" onclick={() => (raw = !raw)}>{raw ? t('show_packages') : t('show_output')}</button>{/if}
           </div>

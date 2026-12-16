@@ -8,6 +8,8 @@
 - The result is an ordinary playbook: you can read it, download it and use it without Ronda. Like the others, it is
   reviewed and approved before it runs, can be simulated, can take a snapshot first and can be scheduled.
 - **Secrets** for those playbooks, kept encrypted. They are not in the playbook and are hidden in the output.
+- When an update needs a **reboot**, it can be done from the run itself: at the top, in the summary and in the detail
+  of each host.
 
 ## 0.9.1
 
