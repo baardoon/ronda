@@ -9,6 +9,7 @@
     ['schedules', 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 0],
     ['playbooks', 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6', 0],
     ...(app.phone ? [] : [
+      ['reports', 'M4 20h16M7 16v-5M12 16V5M17 16V9', 0],
       ['snapshots', 'M4 7h3l2-2h6l2 2h3v12H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 0],
       ['policies', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', 0],
       ['integrations', 'M9 4v5M15 4v5M6 9h12v3a6 6 0 0 1-12 0zM12 18v3', 0],

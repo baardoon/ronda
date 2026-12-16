@@ -86,6 +86,12 @@ up afterwards.
 **Snapshots** shows all of them, when each one will be deleted, and the ones that were
 not taken from here. One can be taken by hand, and the important ones can be kept.
 
+## Reports
+
+Each run ends with a **summary**: what changed, what failed and why, and what is left to do. **Reports** adds
+them up for a period: updates and failures, the time each host takes, and how long the security updates
+wait from the search that finds them until they are installed. Both can be printed or downloaded.
+
 ## On its own
 
 **Schedules** search or update on the days and at the time you choose, for all the

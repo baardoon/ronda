@@ -1,5 +1,14 @@
 # Changes
 
+## 0.7.4
+
+- **Summary** when a run ends: how it went, why something failed, what is left to do, and what changed,
+  by package or by host. It can be printed, or downloaded as a file that opens on its own.
+- **Reports**, a new page: how the hosts are now, what was done in a period (updates, failures, time of
+  each host, most updated packages), for all the hosts, a tag or one of them.
+- **Exposure time**: how long the security updates wait since they are found until they are installed.
+  It is counted from this version.
+
 ## 0.7.3
 
 - **Snapshots**, a page of its own: all of them, when each one will be deleted, notes, deleting several

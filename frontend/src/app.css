@@ -106,3 +106,11 @@ dialog::backdrop{background:rgb(0 0 0/.3)}
 dialog .ask{padding:18px;display:grid;gap:12px}
 dialog .ask .buttons{justify-content:flex-end}
 
+/* Printed, or kept in a file: always light, everything open and nothing that scrolls. */
+.paper{color-scheme:light;background:var(--bg);color:var(--ink);max-width:860px;margin:0 auto;padding:28px 12px}
+.paper *{overflow:visible!important}.paper :is(.det,.body,.page){display:block;border:0;height:auto}
+.paper :is(.line,.row,.pk,.bars){break-inside:avoid}
+html:has(>body>.paper:only-child),body:has(>.paper:only-child){height:auto;background:var(--bg)}
+.onpaper{display:none}.paper .onpaper{display:block}
+@media screen{body>.paper:not(:only-child){display:none}}
+@media print{*{print-color-adjust:exact}html,body{height:auto;background:#fff}body:has(>.paper)>:not(.paper){display:none!important}.paper{padding:0;max-width:none}}

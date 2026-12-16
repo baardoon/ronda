@@ -155,7 +155,7 @@ class Notifier:
         def build(language):
             title, lead, sections = describe_report(facts, language)
             tone = "bad" if facts["failed"] else "news" if facts["pending"] or facts["unseen"] else "good"
-            return "problems", self.payload("report", title, lead, sections, tone, "/hosts", report=facts)
+            return "problems", self.payload("report", title, lead, sections, tone, "/reports", report=facts)
         self._queue(build)
         return bool(self.db.one("SELECT 1 FROM channels"))
 

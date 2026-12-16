@@ -129,6 +129,13 @@ MIGRATIONS = [
       kind TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, packages TEXT NOT NULL,
       PRIMARY KEY (host_id, run_id));
     """,
+    """
+    ALTER TABLE history ADD COLUMN seconds REAL;
+    CREATE INDEX history_time ON history (time);
+    CREATE TABLE exposure (
+      host_id INTEGER NOT NULL REFERENCES hosts ON DELETE CASCADE, name TEXT NOT NULL, found REAL NOT NULL,
+      installed REAL, run_id TEXT NOT NULL DEFAULT '', PRIMARY KEY (host_id, name, found));
+    """,
 ]
 
 

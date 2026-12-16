@@ -6,6 +6,7 @@ import json
 import logging
 import time
 
+from . import reports
 from .config import load_settings
 from .engine import Engine
 from .errors import UserError
@@ -382,13 +383,16 @@ class Manager:
         steps = host.steps
         done = "upgrade" in steps and steps["upgrade"].status == "changed" and \
             not (ROLLBACK in steps and "restored" in steps[ROLLBACK].data)
-        self.db.run("INSERT OR REPLACE INTO history SELECT id, ?, ?, ?, ?, ?, ? FROM hosts WHERE id = ?",
+        self.db.run("INSERT OR REPLACE INTO history (host_id, run_id, time, kind, status, message, packages, seconds)"
+                    " SELECT id, ?, ?, ?, ?, ?, ?, ? FROM hosts WHERE id = ?",
                     run_id, max([s.started for s in steps.values()] or [0]) or time.time(), saved["kind"], host.status, host.message,
-                    json.dumps(steps["search"].data.get("packages", []) if done else []), json.loads(saved["hosts"])[host.name])
+                    json.dumps(steps["search"].data.get("packages", []) if done else []), sum(s.seconds or 0 for s in steps.values()),
+                    json.loads(saved["hosts"])[host.name])
 
     def fill_history(self, most=200):
         """Once, with the runs from before it was kept."""
         if self.db.one("SELECT 1 FROM history"):
+            self._fill_seconds()
             return
         for row in self.db.all("SELECT * FROM runs WHERE status != 'running' ORDER BY started DESC LIMIT ?", most):
             try:
@@ -397,6 +401,19 @@ class Manager:
                         self._write_history(row["id"], host, row)
             except Exception as error:     # its files may have been deleted
                 log.info("Run %s is not in the history: %s", row["id"], error)
+
+    def _fill_seconds(self):
+        """Once, how long each host took, in what was kept before that was."""
+        for row in self.db.all("SELECT DISTINCT run_id FROM history WHERE seconds IS NULL"):
+            try:
+                hosts = open_run(self.data_dir, row["run_id"]).state.hosts.values()
+                ids = json.loads(self.db.one("SELECT hosts FROM runs WHERE id = ?", row["run_id"])["hosts"])
+                for host in hosts:
+                    self.db.run("UPDATE history SET seconds = ? WHERE run_id = ? AND host_id = ?",
+                                sum(s.seconds or 0 for s in host.steps.values()), row["run_id"], ids[host.name])
+            except Exception as error:     # its files may have been deleted
+                log.info("How long the run %s took is not known: %s", row["run_id"], error)
+            self.db.run("UPDATE history SET seconds = 0 WHERE run_id = ? AND seconds IS NULL", row["run_id"])
 
     def _update_host(self, run_id, host):
         """What the list of hosts shows comes from the last time each one was visited."""
@@ -418,9 +435,12 @@ class Manager:
                           left_out=json.dumps(search.data.get("left_out", [])))
         upgrade, restart = host.steps.get("upgrade"), host.steps.get("restart")
         undone = ROLLBACK in host.steps and "restored" in host.steps[ROLLBACK].data
+        done = upgrade and upgrade.status == "changed"
+        reports.follow(self.db, json.loads(saved["hosts"])[host.name], run_id, search, done and upgrade.started,
+                       undone and host.steps[ROLLBACK].data["restored"])
         if undone:
             values.update(updated=None, reboot=0)
-        elif upgrade and upgrade.status == "changed":
+        elif done:
             values.update(packages="[]", updated=upgrade.started)
         if restart and restart.status in ("ok", "changed") and not undone:
             values["reboot"] = int(bool(restart.data.get("reboot_required")))

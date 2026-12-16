@@ -14,6 +14,7 @@
   import Policies from './pages/Policies.svelte';
   import Run from './pages/Run.svelte';
   import Runs from './pages/Runs.svelte';
+  import Reports from './pages/Reports.svelte';
   import Schedules from './pages/Schedules.svelte';
   import Settings from './pages/Settings.svelte';
   import Snapshots from './pages/Snapshots.svelte';
@@ -57,6 +58,7 @@
       <b><Logo size={48} busy={running > 0} />{app.project}</b>
       <a href="#/hosts" aria-current={at('hosts')}>{t('hosts')}<i>{pending || ''}</i></a>
       <a href="#/runs" aria-current={at('runs')}>{t('runs')}<i>{running || ''}</i></a>
+      <a href="#/reports" aria-current={at('reports')}>{t('reports')}</a>
       <a href="#/snapshots" aria-current={at('snapshots')}>{t('snapshots')}</a>
       <a href="#/schedules" aria-current={at('schedules')}>{t('schedules')}</a>
       <a href="#/playbooks" aria-current={at('playbooks')}>{t('playbooks')}</a>
@@ -75,6 +77,7 @@
       {:else if parts[0] === 'keys'}<Keys />
       {:else if parts[0] === 'schedules'}<Schedules />
       {:else if parts[0] === 'snapshots'}<Snapshots />
+      {:else if parts[0] === 'reports'}<Reports />
       {:else if parts[0] === 'playbooks'}<Playbooks />
       {:else if parts[0] === 'policies'}<Policies />
       {:else if parts[0] === 'integrations'}<Integrations />

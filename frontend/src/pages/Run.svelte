@@ -6,11 +6,13 @@
   import Overview from '../lib/Overview.svelte';
   import Packages from '../lib/Packages.svelte';
   import Rollback from '../lib/Rollback.svelte';
+  import Summary from '../lib/Summary.svelte';
   let { id, onfind } = $props();
   let run = $state(null), hosts = $state([]), meta = $state({}), error = $state(''), lost = $state(false);
   let returning = $state(false), cutting = $state(false);
   // The columns of a playbook are its own plays and roles.
   const title = (s, prefix = 'long_') => run.titles?.[s] ?? t(prefix + s);
+  let brief = $state(true);      // in a small window there is no room for the summary and the list
   let filter = $state('all'), sel = $state(null), raw = $state(false), now = $state(Date.now() / 1000);
   let text = $state(''), next = 0, loading = false, again = false, source;
 
@@ -125,12 +127,14 @@
       <span class="p-ok" style:flex-grow={touched - failed.length}></span><span class="p-bad" style:flex-grow={failed.length}></span><span class="p-run" style:flex-grow={hosts.filter((h) => h.status === 'running').length}></span><span style:flex-grow={hosts.filter((h) => h.status === 'waiting').length}></span>
     </div>
     <div class="tabs">
+      {#if app.narrow && !live}<button aria-pressed={brief} onclick={() => (brief = true)}>{t('summary')}</button>{/if}
       {#each Object.keys(filters) as key}
-        <button aria-pressed={filter === key} onclick={() => (filter = key)}>{t(key)}<span>{hosts.filter(filters[key]).length}</span></button>
+        <button aria-pressed={filter === key && !(app.narrow && !live && brief)} onclick={() => { filter = key; brief = false; }}>{t(key)}<span>{hosts.filter(filters[key]).length}</span></button>
       {/each}
     </div>
   </div>
-  <div class="work" class:wide={!host && app.narrow}>
+  <div class="work" class:wide={!host && app.narrow} class:ended={!live && !host && !app.narrow}>
+    {#if app.narrow && !live && brief}<Summary {run} {meta} {hosts} {title} {stepOf} onopen={open} side={false} />{:else}
     <div class="grid">
       <div class="row cols matrix" style:--n={run.steps.length || 1} style:--w={meta.playbook ? '84px' : '0px'}><span>{t('hosts')}</span>{#each run.steps as s}<span title={title(s)}>{title(s, 'step_')}</span>{/each}</div>
       {#each [false, true] as critical}
@@ -150,10 +154,11 @@
       {/each}
       {#if !shown.length}<p class="none">{t('none_match')}</p>{/if}
     </div>
+    {/if}
     {#if host && step}
       <section class="det" aria-label={title(sel.step)}>
         <div class="dh">
-          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={shut}>{t(app.narrow ? 'close' : 'overview')}</button></h2>
+          <h2><span class="state {step.status}"><Icon status={step.status} /></span>{title(sel.step)}<button class="close" onclick={shut}>{t(app.narrow ? 'close' : live ? 'overview' : 'summary')}</button></h2>
           {#if app.phone}<div class="strip">{#each run.steps as s}<button {@attach (node) => { if (sel?.step === s) node.scrollIntoView({ block: 'nearest', inline: 'center' }); }} class="state {host.steps[s].status}" aria-pressed={sel.step === s} onclick={() => { chosen = true; pick(host.name, s); }}><Icon status={host.steps[s].status} />{title(s, 'step_')}</button>{/each}</div>{/if}
           <p>{host.name}. {t('s_' + step.status)}{time(step) && ', ' + time(step)}</p>
           {#if step.message && step.status !== 'skipped'}<p class:error={step.status === 'failed'}>{tr(step.message)}</p>
@@ -178,6 +183,7 @@
           {:else if step.status === 'skipped'}<p class="sub">{meta.playbook && sel.step !== 'snapshot' ? t('nothing_here') : sel.step === 'rollback' ? t('not_needed') : sel.step === 'backup' && packages.length ? t('no_backup') : host.steps.search?.status === 'ok' && !packages.length ? t('nothing_pending') : t('no_snapshot_here')}</p>{/if}
         </div>
       </section>
+    {:else if !app.narrow && !live}<Summary {run} {meta} {hosts} {title} {stepOf} onopen={open} />
     {:else if !app.narrow}<Overview {run} {hosts} {now} {title} {stepOf} onopen={open} />{/if}
   </div>
 {/if}
@@ -188,6 +194,7 @@
   .matrix{grid-template-columns:minmax(110px,1.5fr) repeat(var(--n),minmax(var(--w),1fr));align-items:stretch}
   .matrix{min-width:100%;width:max-content}
   .matrix>span{align-self:center}
+  .ended{grid-template-columns:minmax(0,1fr) minmax(340px,460px)}
   .cols>span:not(:first-child){padding-inline-start:8px}
   .det .close{display:block}.called:hover{text-decoration:underline}
   .progress{display:flex;height:4px;margin:0 0 14px;border-radius:2px;overflow:hidden;background:var(--sel)}.progress span{flex-basis:0;transition:flex-grow .4s}.p-ok{background:var(--ok)}.p-bad{background:var(--bad)}.p-run{background:var(--run)}

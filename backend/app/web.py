@@ -24,7 +24,7 @@ from starlette.requests import HTTPConnection
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import AfterValidator, Base64Bytes, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, copies, fleet, notify, passkeys, repositories, vault
+from . import auth, copies, fleet, notify, passkeys, reports, repositories, vault
 from .channels import CHANNELS, TOKEN
 from .db import Database
 from .errors import UserError
@@ -761,6 +761,17 @@ async def host_history(host_id: int, request: Request, before: float | None = No
         "SELECT run_id, time, kind, status, message, packages FROM history WHERE host_id = ? AND time < ? ORDER BY time DESC LIMIT 20",
         host_id, before or 1e12)
     return [{**r, "packages": json.loads(r["packages"])} for r in rows]
+
+
+@private.get("/reports")
+async def get_report(request: Request, since: float, until: float, zone: str = "UTC", hosts: str = ""):
+    """What was done between two moments. `hosts`: their ids, separated by commas; without it, all."""
+    if not 0 < until - since <= 5 * 366 * 86400 or not 0 <= since < 1e11:
+        raise Problem(422, "invalid")
+    try:
+        return reports.report(request.app.state.db, since, until, zone, {int(i) for i in hosts.split(",")} if hosts else None)
+    except (ValueError, KeyError, OSError):      # neither a time zone nor a list of numbers
+        raise Problem(422, "invalid") from None
 
 
 @private.delete("/hosts/{host_id}/waiting")
