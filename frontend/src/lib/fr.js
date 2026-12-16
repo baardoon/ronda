@@ -160,7 +160,7 @@ export const fr = {
   long_check_before: 'Contrôler avant', long_search: 'Rechercher des mises à jour', long_snapshot: 'Créer un snapshot', long_upgrade: 'Mettre à jour les paquets', long_restart: 'Redémarrer les services', long_check_after: 'Vérifier après',
   s_waiting: 'En attente', s_running: 'En cours', s_ok: 'Correct', s_changed: 'Correct, avec changements', s_skipped: 'Ignoré', s_failed: 'Échec', s_interrupted: 'Interrompu', s_not_started: 'Non commencé', s_reverted: 'Ramené en arrière',
   output: 'Sortie', show_output: 'Voir la sortie', show_packages: 'Voir les paquets', waits_slot: 'Démarre quand une place se libère.', waits_step: "Démarre après l'étape précédente.", waits_critical: 'Démarre quand les autres machines ont terminé.',
-  not_reached: "Cette étape n'a pas été atteinte.", restarted: 'Redémarrés : {0}', nothing_restarted: "Aucun service n'en avait besoin.", restart_later: 'À redémarrer quand cela vous convient : {0}',
+  not_reached: "Cette étape n'a pas été atteinte.", restarted: 'Redémarrés : {0}', nothing_restarted: "Aucun service n'en avait besoin.", restart_later: 'Services encore sur l’ancienne version : {0}. Ils redémarrent avec la machine.',
 
   no_keys: "Il n'y a pas encore de clés. Créez-en une, ou faites-le en ajoutant une machine.", add_key: 'Ajouter une clé', key_generate: 'En créer une nouvelle', key_import: "Utiliser une clé que j'ai déjà",
   private_key: 'Clé privée', passphrase: 'Phrase secrète, si elle en a une', private_hint: "Elle est chiffrée et n'est plus jamais affichée.", used_by: '{0} machines', public_key: 'Clé publique',

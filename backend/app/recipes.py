@@ -20,6 +20,11 @@ REFERENCE = re.compile(r"\{\{ *([A-Z][A-Z0-9_]*) *\}\}")
 VITAL = {"/etc/ssh", "/etc/pam.d", "/etc/systemd", "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/sbin", "/usr/share", "/usr/local",
          "/var/lib", "/var/log", "/boot/efi", "/boot/grub", "/boot/grub2", "/var/lib/dpkg", "/var/lib/rpm", "/var/lib/docker"}
 REAL = {"when": ["not ansible_check_mode"]}      # it depends on something that a simulation has not done
+# A container keeps the boot_id of its host, so its first process is compared too.
+# Without D-Bus, the first order does not work; without systemd, neither does the second.
+RESTART = {"reboot_timeout": 600,
+           "reboot_command": 'sh -c "shutdown -r now || systemctl reboot || reboot"',
+           "boot_time_command": "sh -c \"cat /proc/sys/kernel/random/boot_id; cut -d' ' -f22 /proc/1/stat\""}
 NEEDS_REBOOT = """\
 if [ -e /run/reboot-required ]; then echo yes
 elif ! systemd-detect-virt --container --quiet; then
@@ -192,10 +197,10 @@ class Reboot(Step):
 
     def tasks(self, this, secrets):
         if self.always:
-            return [{"ansible.builtin.reboot": {"reboot_timeout": 600}}]
+            return [{"ansible.builtin.reboot": RESTART}]
         return [{"name": "See if it needs one", "ansible.builtin.shell": {"cmd": NEEDS_REBOOT}, "register": f"{this}_needed",
                  "changed_when": False, "check_mode": False},
-                {"ansible.builtin.reboot": {"reboot_timeout": 600}, "when": [f"{this}_needed.stdout | default('') == 'yes'"]}]
+                {"ansible.builtin.reboot": RESTART, "when": [f"{this}_needed.stdout | default('') == 'yes'"]}]
 
 
 class Check(Step):

@@ -685,7 +685,10 @@ async def list_hosts(request: Request, mine: Mine):
     app = request.app.state
     busy = app.manager.busy_hosts()
     ends = app.advisories.support()
-    hosts = [public_host(r, busy, ends) for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name") if r["id"] in mine.hosts]
+    rebooted = {r["host_id"]: r["time"] for r in app.db.all(
+        "SELECT host_id, MAX(time) AS time FROM history WHERE kind = 'reboot' AND status IN ('ok', 'changed') GROUP BY host_id")}
+    hosts = [public_host(r, busy, ends) | {"rebooted": rebooted.get(r["id"])}
+             for r in app.db.all("SELECT * FROM hosts ORDER BY critical, name") if r["id"] in mine.hosts]
     for host in hosts:
         host["depends"] = [i for i in host["depends"] if i in mine.hosts]
         # Those of the machine it was before, if it was changed, cannot be used.

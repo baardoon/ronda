@@ -173,7 +173,7 @@
             {#if step.data.rebooted}<p>{t('rebooted')}</p>{/if}
             {#if step.data.not_restarted.length}<p>{t('restart_later', step.data.not_restarted.join(', '))}</p>{/if}
           {/if}
-          {#if rebootable || (sel.step === 'restart' && step.data.reboot_required)}<p>{t('reboot_needed')}</p>{/if}
+          {#if (rebootable?.reboot) || (sel.step === 'restart' && step.data.reboot_required)}<p>{t('reboot_needed')}</p>{/if}
           <div class="act" hidden={!retryable(host) && !snapshot && !rebootable && !(packages.length && ['upgrade', 'search'].includes(sel.step))}>
             {#if can('operator') && retryable(host)}<button class="btn" onclick={() => retry([host.name])}>{t('retry')}</button>{/if}
             {#if rebootable}<button class="btn" onclick={() => confirmRun('reboot', [rebootable])}>{t('reboot')}</button>{/if}

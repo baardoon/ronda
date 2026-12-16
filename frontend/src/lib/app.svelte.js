@@ -77,7 +77,14 @@ export async function refresh() {
 }
 // Of the hosts of a run: the ones it left waiting for a reboot, and those of them that can be rebooted now, as it may be an old run.
 export const toReboot = (hosts) => hosts.filter((h) => h.steps.reboot?.data.reboot_required ?? h.steps.restart?.data.reboot_required ?? h.steps.check_before?.data.reboot_required);
-export const canReboot = (hosts) => { const names = toReboot(hosts).map((h) => h.name); return can('operator') ? (app.hosts ?? []).filter((h) => h.reboot && !h.busy && !h.is_self && names.includes(h.name)) : []; };
+export const stale = (h) => h.steps.restart?.data.not_restarted ?? [];
+export function canReboot(hosts) {
+  if (!can('operator')) return [];
+  const needed = toReboot(hosts).map((h) => h.name);
+  // A reboot also restarts the services that were left, unless there has been one since.
+  const since = Object.fromEntries(hosts.filter((h) => stale(h).length).map((h) => [h.name, h.steps.restart.started]));
+  return (app.hosts ?? []).filter((h) => !h.busy && !h.is_self && ((h.reboot && needed.includes(h.name)) || (since[h.name] && !(h.rebooted > since[h.name]))));
+}
 // `force`: outside the hours of the policies too. Nobody gets there without being asked.
 export async function start(kind, hosts, force = false) {
   let id;

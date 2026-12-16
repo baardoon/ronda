@@ -1,6 +1,6 @@
 <script>
   // What a finished run leaves: how it went, what is left to do and what changed.
-  import { app, canReboot, confirmRun, duration, fullDate, t, toReboot, tr, who } from './app.svelte.js';
+  import { app, canReboot, confirmRun, duration, fullDate, stale, t, toReboot, tr, who } from './app.svelte.js';
   import Groups from './Groups.svelte';
   import Icon from './Icon.svelte';
   import Packages from './Packages.svelte';
@@ -27,7 +27,7 @@
 
   const reboot = $derived(toReboot(hosts));
   const waiting = $derived(canReboot(hosts));
-  const services = $derived(hosts.filter((h) => h.steps.restart?.data.not_restarted?.length));
+  const services = $derived(hosts.filter((h) => stale(h).length));
 
   // What was installed; in a search, what is waiting.
   const installed = $derived(hosts.some(done));
@@ -63,8 +63,9 @@
     {/if}
     {#if reboot.length || services.length}
       <p class="sub">{t('left_to_do')}</p>
-      {#if reboot.length}<p class="plain">{t('reboot_these', reboot.map((h) => h.name).join(', '))}</p>{#if waiting.length}<p class="plain screen"><button class="btn" onclick={() => confirmRun('reboot', waiting)}>{t('reboot_now', waiting.length)}</button></p>{/if}{/if}
+      {#if reboot.length}<p class="plain">{t('reboot_these', reboot.map((h) => h.name).join(', '))}</p>{/if}
       {#each services as h (h.name)}<p class="plain">{h.name}. {t('restart_later', h.steps.restart.data.not_restarted.join(', '))}</p>{/each}
+      {#if waiting.length}<p class="plain screen"><button class="btn" onclick={() => confirmRun('reboot', waiting)}>{t('reboot_now', waiting.length)}</button></p>{/if}
     {/if}
     {#if list.length}
       <div class="sub heading"><span>{t(installed ? 'sum_packages' : 'sum_pending', total)}{#if safe}, {t('sum_security', safe)}{/if}</span>

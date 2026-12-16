@@ -11,6 +11,8 @@
 - name: Reboot the host
   ansible.builtin.reboot:
     reboot_timeout: "{{ update_reboot_timeout }}"
+    # Without D-Bus, the first order does not work; without systemd, neither does the second.
+    reboot_command: sh -c "shutdown -r now || systemctl reboot || reboot"
     # A container keeps the boot_id of its host, so its first process is compared too.
     boot_time_command: sh -c "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f22 /proc/1/stat"
   when: update_reboot == 'always' or (update_reboot == 'needed' and update_stale.reboot_required)

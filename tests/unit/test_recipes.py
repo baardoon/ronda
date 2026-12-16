@@ -108,6 +108,12 @@ def test_the_guard_of_the_user_is_not_optional():
     assert "ansible.builtin.assert" in tasks[0] and "ignore_errors" not in tasks[0] and tasks[1]["ignore_errors"]
 
 
+def test_a_reboot_is_noticed_in_a_container():
+    for step in STEPS[8:10]:
+        order = yaml.safe_load(write(step))[0]["tasks"][-1]["ansible.builtin.reboot"]
+        assert "/proc/1/stat" in order["boot_time_command"] and "systemctl reboot" in order["reboot_command"]
+
+
 def test_secrets_next_to_templates():
     with pytest.raises(UserError, match="double braces"):
         write({"kind": "file", "title": "t", "action": "write", "path": "/a", "content": "{{ TOKEN }} {{ other }}"})

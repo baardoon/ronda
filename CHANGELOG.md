@@ -1,5 +1,11 @@
 # Changes
 
+## 0.9.3
+
+- In playbooks made by choosing steps, the **reboot** step failed in containers: it did not notice that the host was back.
+- Hosts without D-Bus, such as a minimal Debian 12, can be rebooted too.
+- After an update, a reboot is also offered when only some **services** are left to restart.
+
 ## 0.9.2
 
 - **Make playbooks by choosing steps**, without writing code: packages, services, files, users, scheduled tasks, reboots,

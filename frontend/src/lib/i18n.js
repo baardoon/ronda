@@ -230,7 +230,7 @@ export const texts = {
   waits_critical: ['It starts when the other hosts finish.', 'Empieza cuando terminen los demás equipos.'],
   not_reached: ['It did not get this far.', 'No se llegó a este paso.'],
   restarted: ['Restarted: {0}', 'Reiniciados: {0}'], nothing_restarted: ['No service needed it.', 'Ningún servicio lo necesitaba.'],
-  restart_later: ['Restart when convenient: {0}', 'Reinícialos cuando te venga bien: {0}'],
+  restart_later: ['Services that still use the old version: {0}. They are restarted when you reboot the host.', 'Servicios que siguen con la versión anterior: {0}. Se reinician al reiniciar el equipo.'],
 
   no_keys: ['There are no keys yet. Create one, or do it while adding a host.', 'Aún no hay claves. Crea una, o hazlo al añadir un equipo.'],
   add_key: ['Add key', 'Añadir clave'], key_generate: ['Create a new one', 'Crear una nueva'], key_import: ['Use one I have', 'Usar una que ya tengo'],
