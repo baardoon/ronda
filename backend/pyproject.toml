@@ -1,6 +1,6 @@
 # The name of the project is only set here: the package inside is called "app".
 [build-system]
-requires = ["setuptools==80.9.0"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
