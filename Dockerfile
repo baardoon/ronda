@@ -5,7 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend ./
 RUN npm run build
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client git \
  && rm -rf /var/lib/apt/lists/* \
