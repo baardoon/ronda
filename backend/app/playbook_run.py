@@ -4,6 +4,8 @@ The columns are not known beforehand. They appear as it reaches each play or rol
 import asyncio
 import configparser
 import contextlib
+import difflib
+import json
 import os
 import shlex
 import tempfile
@@ -29,6 +31,36 @@ class Column:
 
     def __init__(self):
         self.status, self.message, self.seconds, self.since = "", "", 0.0, 0.0
+        self.changes = []      # the tasks that changed something, and how
+
+
+MOST_CHANGES, LONGEST_DIFF = 50, 4000
+
+
+def _shown(value):
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def diff_text(found):
+    """What Ansible says that it changed, as a person reads it: a unified diff, or a value before and after."""
+    parts = []
+    for one in found if isinstance(found, list) else [found]:
+        if not isinstance(one, dict):
+            continue
+        if one.get("prepared"):
+            parts.append(str(one["prepared"]))
+            continue
+        before, after = one.get("before"), one.get("after")
+        if isinstance(before, dict) and isinstance(after, dict):
+            parts += [f"{k}: {_shown(before.get(k, ''))} → {_shown(after.get(k, ''))}"
+                      for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)]
+        elif before is not None or after is not None:
+            before, after = _shown(before or ""), _shown(after or "")
+            parts.append("".join(difflib.unified_diff(
+                before.splitlines(keepends=True), after.splitlines(keepends=True),
+                str(one.get("before_header") or "before"), str(one.get("after_header") or "after"), n=1, lineterm="\n")).rstrip("\n"))
+    text = "\n".join(p for p in parts if p).strip()
+    return text if len(text) <= LONGEST_DIFF else text[:LONGEST_DIFF] + "\n…"
 
 
 def search_paths(root, needs):
@@ -176,7 +208,8 @@ class PlaybookRun:
     def _write_step(self, host, name, status=None):
         column = self.columns[host][name]
         self.run.emit("step_finished", host=host, step=name, status=status or column.status or "ok",
-                      seconds=round(column.seconds, 1), message=column.message, data={})
+                      seconds=round(column.seconds, 1), message=column.message,
+                      data={"changes": column.changes} if column.changes else {})
 
     def _print(self, host, name, text):
         path = self.run.output_path(host, name)
@@ -201,9 +234,21 @@ class PlaybookRun:
                 self._print(host, name, f"TASK [{data.get('task') or ''}]\n{text}")
             if kind in ("runner_on_ok", "runner_on_failed", "runner_on_unreachable", "runner_on_skipped"):
                 self._result(self.columns[host][name], kind, data)
+                if kind == "runner_on_ok":
+                    self._changed(self.columns[host][name], data)
                 if kind in ("runner_on_failed", "runner_on_unreachable") and not data.get("ignore_errors"):
                     self.failed[host] = name
                 self.run.emit("task", host=host, step=name, task=data.get("task", ""), status=self.columns[host][name].status)
+
+    @staticmethod
+    def _changed(column, data):
+        res = data.get("res") or {}
+        # In a loop, each item says its own; the task, all of them together.
+        for one in res.get("results") or [res]:
+            if isinstance(one, dict) and one.get("changed") and len(column.changes) < MOST_CHANGES:
+                item = one.get("item") if "results" in res else None
+                task = str(data.get("task") or "") + (f" ({_shown(item)[:80]})" if item is not None else "")
+                column.changes.append({"task": task[:200], "diff": diff_text(one.get("diff"))})
 
     @staticmethod
     def _result(column, kind, data):

@@ -54,6 +54,11 @@ def test_made_by_choosing(application, fresh):
     assert docker(BROKEN, "ls /etc/lab-last 2>/dev/null || echo none") == "none"
     said = "".join(application.web.get(f"/runs/{run['id']}/output", params={"host": GOOD[2], "step": s}).text for s in run["titles"])
     assert "I am ana in /tmp {{.Names}}" in said and "it is " in said and SECRET not in said
+    # The summary says what changed; a file with a secret, without its lines.
+    changes = {run["titles"][s]: d.get("data", {}).get("changes", []) for s, d in hosts[GOOD[2]]["steps"].items()}
+    assert changes["Settings"] == [{"task": "Settings", "diff": ""}], changes
+    assert changes["Ana"] and changes["Last"] and not changes["Port"], changes
+    assert SECRET not in str(application.call("GET", f"/runs/{run['id']}")), "the secret is in the summary"
 
     # Again, with nothing to do: nothing changes except the command that says it changes something.
     _, hosts = play()

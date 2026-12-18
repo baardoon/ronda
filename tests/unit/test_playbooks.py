@@ -263,3 +263,18 @@ def test_ssh_addresses():
     assert repositories.ssh_server("git@git.example.com:team/x.git") == ("git.example.com", 22)
     assert repositories.ssh_server("ssh://git@git.example.com:2222/team/x.git") == ("git.example.com", 2222)
     assert repositories.ssh_server("https://git.example.com/x") is None
+
+
+def test_what_a_playbook_changed():
+    from app.playbook_run import Column, PlaybookRun, diff_text
+    assert diff_text({"before": "a\nb\n", "after": "a\nc\n", "before_header": "/etc/x"}).splitlines()[-2:] == ["-b", "+c"]
+    assert diff_text([{"before": {"state": "absent"}, "after": {"state": "directory"}}]) == "state: absent → directory"
+    assert diff_text({"prepared": "+ nginx"}) == "+ nginx"
+    assert diff_text(None) == "" and diff_text({"before": "x" * 9000, "after": ""}).endswith("…")
+    column = Column()
+    PlaybookRun._changed(column, {"task": "Copy", "res": {"changed": True, "diff": {"before": "1\n", "after": "2\n"}}})
+    PlaybookRun._changed(column, {"task": "Same", "res": {"changed": False}})
+    PlaybookRun._changed(column, {"task": "Users", "res": {"changed": True, "results": [
+        {"changed": True, "item": "ana"}, {"changed": False, "item": "eva"}]}})
+    assert [c["task"] for c in column.changes] == ["Copy", "Users (ana)"]
+    assert "+2" in column.changes[0]["diff"] and column.changes[1]["diff"] == ""
