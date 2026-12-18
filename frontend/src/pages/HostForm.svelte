@@ -21,7 +21,7 @@
 if (!(Test-Path HKLM:\\SOFTWARE\\OpenSSH)) { New-Item HKLM:\\SOFTWARE\\OpenSSH | Out-Null }
 New-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell -Force -Value "$env:windir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" | Out-Null
 Set-Service sshd -StartupType Automatic; Start-Service sshd
-Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -Enabled True -Profile Any
+if (Get-NetFirewallRule -Name OpenSSH-Server-In-TCP -ErrorAction SilentlyContinue) { Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -Enabled True -Profile Any } else { New-NetFirewallRule -Name OpenSSH-Server-In-TCP -DisplayName 'OpenSSH Server (sshd)' -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -Profile Any | Out-Null }
 $f = "$env:ProgramData\\ssh\\administrators_authorized_keys"
 Add-Content $f -Encoding ascii -Value '${text}'
 icacls $f /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'`;

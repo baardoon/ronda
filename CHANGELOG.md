@@ -1,5 +1,9 @@
 # Changes
 
+## 0.9.4
+
+- Windows: the command that prepares a server also opens the port of SSH when its firewall rule does not exist.
+
 ## 0.9.3
 
 - In playbooks made by choosing steps, the **reboot** step failed in containers: it did not notice that the host was back.
