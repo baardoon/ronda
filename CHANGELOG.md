@@ -6,6 +6,7 @@
   restarted, whether it needs a reboot and how long it took; its packages open from there, and print with it.
 - The summary of a playbook tells what each host changed: its tasks, and the lines of the files. A file with a secret
   says that it changed, without its lines.
+- Windows Server 2025 has been updated and rebooted from start to end on a real server.
 - Windows: the command that prepares a server also opens the port of SSH when its firewall rule does not exist.
 
 ## 0.9.3

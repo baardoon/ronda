@@ -1,7 +1,7 @@
 # Windows Server
 
-**Experimental.** Its parts are tested one by one, but the whole has not been tried on a real server yet.
-Start with one that does not matter and that has a snapshot.
+**Experimental.** Tried from start to end on Windows Server 2025: search, update, reboot and check. Not yet with
+WSUS, nor going back to a snapshot. Start with a server that does not matter and that has a snapshot.
 
 ## What it needs
 
